@@ -63,7 +63,7 @@ test('options page lists archives safely and deletes them after confirmation', a
   const deletedIds = [];
   const chromeMock = {
     runtime: {
-      getManifest: () => ({ version: '0.1.0' }),
+      getManifest: () => ({ version: '0.2.0' }),
       sendMessage: (message, callback) => {
         sent.push(message);
         queueMicrotask(() => {
@@ -140,7 +140,7 @@ test('options page surfaces archive list load failures instead of showing the em
   for (const [label, sendMessage] of cases) {
     const chromeMock = {
       runtime: {
-        getManifest: () => ({ version: '0.1.0' }),
+        getManifest: () => ({ version: '0.2.0' }),
         sendMessage,
       },
       storage: {
@@ -185,7 +185,7 @@ test('options page archive delete respects confirm cancel and reports failures',
   const deleteRequests = [];
   const chromeMock = {
     runtime: {
-      getManifest: () => ({ version: '0.1.0' }),
+      getManifest: () => ({ version: '0.2.0' }),
       sendMessage: (message, callback) => {
         if (message.type === 'NR_ARCHIVE_LIST') {
           queueMicrotask(() => callback({ ok: true, archives: [{ ...archive }] }));
@@ -259,7 +259,7 @@ test('options page does not render clickable links for non-http archive URLs', a
   };
   const chromeMock = {
     runtime: {
-      getManifest: () => ({ version: '0.1.0' }),
+      getManifest: () => ({ version: '0.2.0' }),
       sendMessage: (message, callback) => {
         queueMicrotask(() => {
           if (message.type === 'NR_ARCHIVE_LIST') callback({ ok: true, archives: [archive] });
@@ -311,7 +311,7 @@ test('options page renders settings, handles provider switching, validation, sav
 
   window.chrome = {
     runtime: {
-      getManifest: () => ({ version: '0.1.0' }),
+      getManifest: () => ({ version: '0.2.0' }),
       sendMessage: (message, callback) => {
         sent.push(message);
         if (message.type === 'NR_TEST_CONNECTION' && deferNextTest) {
@@ -371,7 +371,7 @@ test('options page renders settings, handles provider switching, validation, sav
     assert.equal(doc.getElementById('model').value, 'deepseek-chat');
     assert.equal(doc.getElementById('save-state').textContent, '填好 API Key 并保存后即可使用');
     assert.match(doc.getElementById('provider-hint').textContent, /中文表达自然/);
-    assert.equal(doc.getElementById('version').textContent, 'v0.1.0');
+    assert.equal(doc.getElementById('version').textContent, 'v0.2.0');
 
     // Switching providers updates presets, hides the link for custom, and keeps per-provider key drafts.
     doc.getElementById('apiKey').value = 'sk-deepseek-draft';

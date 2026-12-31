@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "母语阅读 · NativeRead",
   "short_name": "母语阅读",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "把英文技术文档改写成通俗、准确、好懂的中文，原地替换，一键还原。",
   "minimum_chrome_version": "109",
   "permissions": ["storage", "activeTab", "scripting"],
