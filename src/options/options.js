@@ -377,13 +377,23 @@ function renderArchives(archives) {
   els.archiveEmpty.hidden = items.length > 0;
 }
 
+function showArchiveLoadError(detail) {
+  els.archiveList?.replaceChildren();
+  if (els.archiveEmpty) els.archiveEmpty.hidden = true;
+  showToast(detail ? `读取本地归档失败：${detail}` : '读取本地归档失败，请稍后重试');
+}
+
 async function loadArchives() {
   if (!els.archiveList || !els.archiveEmpty) return;
   try {
     const response = await sendRuntimeMessage({ type: MSG.ARCHIVE_LIST });
-    renderArchives(response?.archives);
-  } catch {
-    renderArchives([]);
+    if (!response?.ok) {
+      showArchiveLoadError(response?.error?.message);
+      return;
+    }
+    renderArchives(response.archives);
+  } catch (error) {
+    showArchiveLoadError(error?.message);
   }
 }
 

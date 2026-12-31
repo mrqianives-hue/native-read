@@ -113,13 +113,13 @@ npm run build
 npm ci                 # 安装依赖
 npm run icons          # 可选：由 public/icons/icon.svg 重新生成 PNG 图标
 npm run build          # 构建扩展到 dist/native-read
-npm test               # 71 个单元 / jsdom 集成测试
+npm test               # 75 个单元 / jsdom 集成测试
 npm run test:e2e       # 真实 Chromium 端到端测试（Playwright + 本地 mock 模型）
 npm run package        # 构建并打包 release/native-read-v<版本>.zip
 npm run check          # 单元测试 + 构建
 ```
 
-- `npm run test:e2e` 会先构建扩展，然后启动一个本地 OpenAI 兼容 mock 服务和模拟 GitHub README 的测试页，加载真实扩展并验证 23 项检查：快捷键注册、设置保存与连接测试、正文/整页翻译、链接与代码保留、还原后 DOM 完全一致及事件监听恢复、取消请求、401 错误、未配置提示与「打开设置」收起浮层、格式错误自动修复、`pushState` 单页导航保护、浮层保存归档、重开自动还原且不再请求模型、重新翻译覆盖归档、设置页列出并删除归档后不再自动还原。需要先安装浏览器：
+- `npm run test:e2e` 会先构建扩展，然后启动一个本地 OpenAI 兼容 mock 服务和模拟 GitHub README 的测试页，加载真实扩展并验证 24 项检查：快捷键注册、设置保存与连接测试、正文/整页翻译、链接与代码保留、还原后 DOM 完全一致及事件监听恢复、取消请求、401 错误、未配置提示与「打开设置」收起浮层、格式错误自动修复、`pushState` 单页导航保护、浮层保存归档、重开自动还原且不再请求模型、未配置翻译服务时仍可本地自动还原、重新翻译覆盖归档、设置页列出并删除归档后不再自动还原。需要先安装浏览器：
 
   ```bash
   npx playwright install chromium

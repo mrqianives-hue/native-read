@@ -94,6 +94,9 @@ test('buildArchiveRecord normalizes fields and rejects invalid input', () => {
     }),
     null,
   );
+  assert.equal(buildArchiveRecord(null), null);
+  assert.equal(buildArchiveRecord(undefined), null);
+  assert.equal(buildArchiveRecord('bad'), null);
 });
 
 test('buildArchiveRecord truncates title to 180 characters', () => {
@@ -124,6 +127,7 @@ test('isValidArchive validates schema version, fields and composite id', () => {
   assert.equal(isValidArchive({ ...record, pageKey: 'bad' }), false);
   assert.equal(isValidArchive({ ...record, savedAt: 'later' }), false);
   assert.equal(isValidArchive({ ...record, entries: 'bad' }), false);
+  assert.equal(isValidArchive({ ...record, entries: [] }), false);
   assert.equal(isValidArchive({ ...record, entries: [{ source: 'a' }] }), false);
   assert.equal(isValidArchive(null), false);
   assert.equal(isValidArchive('record'), false);

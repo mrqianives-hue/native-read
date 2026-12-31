@@ -9,6 +9,7 @@ import { createOverlay } from './overlay.js';
 import { cleanTitle } from './dom-utils.js';
 
 const LOADED_FLAG = '__nativeReadContentLoaded__';
+const SKIP_AUTO_APPLY_FLAG = '__nativeReadSkipAutoApply__';
 
 function sendRuntimeMessage(message) {
   return new Promise((resolve, reject) => {
@@ -54,6 +55,16 @@ function pageKey() {
 }
 
 export function initContent() {
+  let skipInitialAutoApply = false;
+  try {
+    if (globalThis[SKIP_AUTO_APPLY_FLAG]) {
+      skipInitialAutoApply = true;
+      delete globalThis[SKIP_AUTO_APPLY_FLAG];
+    }
+  } catch {
+    // ignore marker access failures
+  }
+
   const state = {
     phase: 'idle',
     run: null,
@@ -168,7 +179,8 @@ export function initContent() {
 
   async function saveArchive(overlay) {
     const run = state.run;
-    if (!run || state.phase !== 'translated') return;
+    if (!run || state.phase !== 'translated' || run.saving) return;
+    run.saving = true;
 
     try {
       const response = await sendRuntimeMessage({
@@ -189,6 +201,8 @@ export function initContent() {
     } catch (error) {
       if (state.run !== run) return;
       run.archiveError = error?.message || '扩展后台没有响应。';
+    } finally {
+      run.saving = false;
     }
     renderTranslated(overlay, run);
   }
@@ -312,6 +326,7 @@ export function initContent() {
       entries: [],
       archived: false,
       archiveError: '',
+      saving: false,
       fromArchive: false,
       archiveMissed: 0,
     };
@@ -408,45 +423,51 @@ export function initContent() {
     if (seq !== autoApplySeq || state.phase !== 'idle') return false;
     if (!response?.ok || !response.archive || !response.prefs) return false;
 
-    const { prefs, archive } = response;
-    const language = getTargetLanguage(prefs.targetLanguage);
-    const { units } = collectUnits(document, {
-      scope: prefs.scope,
-      targetLanguage: prefs.targetLanguage,
-    });
-    if (units.length === 0) return false;
+    try {
+      const { prefs, archive } = response;
+      const language = getTargetLanguage(prefs.targetLanguage);
+      const { units } = collectUnits(document, {
+        scope: prefs.scope,
+        targetLanguage: prefs.targetLanguage,
+      });
+      if (units.length === 0) return false;
 
-    const { records, appliedEntries, applied, missed } = applyArchiveTranslations(
-      document,
-      units,
-      archive,
-      language.htmlLang,
-    );
-    if (applied === 0) return false;
+      const { records, appliedEntries, applied, missed } = applyArchiveTranslations(
+        document,
+        units,
+        archive,
+        language.htmlLang,
+      );
+      if (applied === 0) return false;
 
-    const run = {
-      id: makeRunId(),
-      cancelled: false,
-      finished: true,
-      completed: 0,
-      total: 0,
-      failed: 0,
-      firstError: null,
-      prefs,
-      language,
-      unitsCount: units.length,
-      entries: appliedEntries,
-      fromArchive: true,
-      archived: true,
-      archiveMissed: missed,
-      archiveError: '',
-    };
-    state.records = records;
-    state.run = run;
-    state.phase = 'translated';
-    ensureNavigationWatch();
-    renderTranslated(getOverlay(), run);
-    return true;
+      const run = {
+        id: makeRunId(),
+        cancelled: false,
+        finished: true,
+        completed: 0,
+        total: 0,
+        failed: 0,
+        firstError: null,
+        prefs,
+        language,
+        unitsCount: units.length,
+        entries: appliedEntries,
+        fromArchive: true,
+        archived: true,
+        archiveMissed: missed,
+        archiveError: '',
+        saving: false,
+      };
+      state.records = records;
+      state.run = run;
+      state.phase = 'translated';
+      ensureNavigationWatch();
+      renderTranslated(getOverlay(), run);
+      return true;
+    } catch (error) {
+      console.warn('[NativeRead] 应用本地归档失败：', error);
+      return false;
+    }
   }
 
   async function retryTranslation() {
@@ -513,10 +534,12 @@ export function initContent() {
     return true;
   });
 
-  if (document.readyState === 'complete') {
-    void autoApplyArchive();
-  } else {
-    window.addEventListener('load', () => void autoApplyArchive(), { once: true });
+  if (!skipInitialAutoApply) {
+    if (document.readyState === 'complete') {
+      void autoApplyArchive();
+    } else {
+      window.addEventListener('load', () => void autoApplyArchive(), { once: true });
+    }
   }
 }
 

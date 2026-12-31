@@ -34,14 +34,9 @@ export function normalizeArchiveEntries(entries) {
   return order.map((source) => ({ source, translated: bySource.get(source) }));
 }
 
-export function buildArchiveRecord({
-  pageKey,
-  title,
-  targetLanguage,
-  style,
-  entries,
-  savedAt,
-} = {}) {
+export function buildArchiveRecord(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const { pageKey, title, targetLanguage, style, entries, savedAt } = input;
   const key = pageKeyFromUrl(pageKey);
   if (!key || key !== pageKey) return null;
   if (typeof targetLanguage !== 'string' || !targetLanguage.trim()) return null;
@@ -77,7 +72,7 @@ export function isValidArchive(value) {
   if (typeof value.title !== 'string') return false;
   if (typeof value.style !== 'string') return false;
   if (typeof value.savedAt !== 'number' || !Number.isFinite(value.savedAt)) return false;
-  if (!Array.isArray(value.entries)) return false;
+  if (!Array.isArray(value.entries) || value.entries.length === 0) return false;
 
   return value.entries.every(
     (entry) =>

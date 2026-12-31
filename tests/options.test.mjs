@@ -120,6 +120,133 @@ test('options page lists archives safely and deletes them after confirmation', a
   }
 });
 
+test('options page surfaces archive list load failures instead of showing the empty state', async () => {
+  const cases = [
+    [
+      'response',
+      (message, callback) =>
+        queueMicrotask(() =>
+          callback({ ok: false, error: { code: 'UNKNOWN', message: '存储不可用' } }),
+        ),
+    ],
+    [
+      'transport',
+      () => {
+        throw new Error('后台连接断开');
+      },
+    ],
+  ];
+
+  for (const [label, sendMessage] of cases) {
+    const chromeMock = {
+      runtime: {
+        getManifest: () => ({ version: '0.1.0' }),
+        sendMessage,
+      },
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: async () => {},
+        },
+      },
+    };
+    const { doc, restore } = await loadOptionsDom(chromeMock);
+    try {
+      await import(`../src/options/options.js?archiveListFail=${label}-${Date.now()}`);
+      await waitFor(
+        () => /读取本地归档失败/.test(doc.getElementById('toast').textContent),
+        `archive list failure toast (${label})`,
+      );
+      assert.equal(doc.getElementById('archive-empty').hidden, true);
+      assert.equal(doc.querySelectorAll('#archive-list li').length, 0);
+      await waitFor(
+        () => doc.querySelectorAll('#provider-grid input').length === 5,
+        `settings remain usable (${label})`,
+      );
+      assert.equal(doc.getElementById('baseUrl').value, 'https://api.deepseek.com/v1');
+    } finally {
+      restore();
+    }
+  }
+});
+
+test('options page archive delete respects confirm cancel and reports failures', async () => {
+  const archive = {
+    id: 'https://example.com/docs\u0000zh-CN',
+    title: 'Docs',
+    url: 'https://example.com/docs',
+    targetLanguage: 'zh-CN',
+    style: 'accessible',
+    savedAt: 1700000000000,
+    entryCount: 19,
+  };
+  let confirmResult = false;
+  let deleteImpl = (_message, callback) => queueMicrotask(() => callback({ ok: true }));
+  const deleteRequests = [];
+  const chromeMock = {
+    runtime: {
+      getManifest: () => ({ version: '0.1.0' }),
+      sendMessage: (message, callback) => {
+        if (message.type === 'NR_ARCHIVE_LIST') {
+          queueMicrotask(() => callback({ ok: true, archives: [{ ...archive }] }));
+          return;
+        }
+        if (message.type === 'NR_ARCHIVE_DELETE') {
+          deleteRequests.push(message);
+          deleteImpl(message, callback);
+          return;
+        }
+        queueMicrotask(() => callback({ ok: true }));
+      },
+    },
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+      },
+    },
+  };
+
+  const { doc, restore } = await loadOptionsDom(chromeMock, { confirm: () => confirmResult });
+  try {
+    await import(`../src/options/options.js?archiveDeleteFail=${Date.now()}`);
+    await waitFor(() => doc.querySelectorAll('#archive-list li').length === 1, 'archive item rendered');
+    const deleteButton = () => doc.querySelector('#archive-list li .archive-delete');
+
+    deleteButton().click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(deleteRequests.length, 0);
+    assert.equal(doc.querySelectorAll('#archive-list li').length, 1);
+
+    confirmResult = true;
+    deleteImpl = (_message, callback) =>
+      queueMicrotask(() =>
+        callback({ ok: false, error: { code: 'UNKNOWN', message: '本地存储不可用。' } }),
+      );
+    deleteButton().click();
+    await waitFor(
+      () => doc.getElementById('toast').textContent === '本地存储不可用。',
+      'delete response failure toast',
+    );
+    assert.equal(deleteRequests.length, 1);
+    assert.equal(doc.querySelectorAll('#archive-list li').length, 1);
+
+    deleteImpl = () => {
+      throw new Error('后台连接断开');
+    };
+    deleteButton().click();
+    await waitFor(
+      () => /删除归档失败：后台连接断开/.test(doc.getElementById('toast').textContent),
+      'delete transport failure toast',
+    );
+    assert.equal(deleteRequests.length, 2);
+    assert.equal(doc.querySelectorAll('#archive-list li').length, 1);
+    assert.equal(doc.getElementById('archive-empty').hidden, true);
+  } finally {
+    restore();
+  }
+});
+
 test('options page does not render clickable links for non-http archive URLs', async () => {
   const archive = {
     id: 'javascript:alert(1)\u0000zh-CN',

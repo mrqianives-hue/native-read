@@ -92,6 +92,21 @@ test('ARCHIVE_GET validates pageKey and ignores corrupt records', async () => {
   assert.equal(corrupt.archive, null);
 });
 
+test('ARCHIVE_GET rejects non-canonical page keys', async () => {
+  const harness = createHarness();
+  for (const pageKey of [
+    'https://example.com/docs#section',
+    'https://example.com/docs?q=1#section',
+    'https://example.com',
+    ' https://example.com/docs',
+    'javascript:alert(1)',
+  ]) {
+    const response = await harness.handle({ type: MSG.ARCHIVE_GET, pageKey });
+    assert.equal(response.ok, false, pageKey);
+    assert.deepEqual(response.error, { code: 'INVALID_REQUEST', message: '页面地址无效。' });
+  }
+});
+
 test('ARCHIVE_PUT dedupes entries, drops empty ones and uses injected now', async () => {
   const harness = createHarness({ now: 123456 });
   const response = await harness.handle({

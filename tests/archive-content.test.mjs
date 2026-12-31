@@ -127,10 +127,36 @@ test('entries with broken markers are skipped safely while valid entries still a
   assert.deepEqual(result.appliedEntries, [
     { source: units[1].source, translated: archive.entries[1].translated },
   ]);
-  assert.ok(warnings.length >= 1);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0][0], '[NativeRead] 跳过无法应用的归档译文：');
+  assert.equal(warnings[0][1]?.name, 'RenderError');
+  assert.match(warnings[0][1]?.message || '', /占位标记/);
   assert.equal(bad.innerHTML, badHtml);
   assert.equal(bad.hasAttribute('data-native-read'), false);
   assert.equal(doc.getElementById('good').textContent, '这里是一个简单句子。');
+});
+
+test('duplicate archive entries keep the last translation during integration apply', () => {
+  const doc = makeDocument(PAGE_HTML);
+  const { units } = collectUnits(doc, { scope: 'main', targetLanguage: 'zh-CN' });
+  assert.equal(units.length, 2);
+
+  const archive = makeArchive([
+    { source: units[0].source, translated: '旧译文：运行 <x0/>，再读<t1>旧指南</t1>。' },
+    { source: units[0].source, translated: '新译文：运行 <x0/>，再读<t1>新指南</t1>。' },
+  ]);
+  assert.equal(archive.entries.length, 1);
+  assert.equal(archive.entries[0].translated, '新译文：运行 <x0/>，再读<t1>新指南</t1>。');
+
+  const result = applyArchiveTranslations(doc, units, archive, 'zh-CN');
+  assert.equal(result.applied, 1);
+  assert.equal(result.missed, 1);
+  assert.deepEqual(result.appliedEntries, [
+    { source: units[0].source, translated: '新译文：运行 <x0/>，再读<t1>新指南</t1>。' },
+  ]);
+  assert.equal(doc.getElementById('p1').textContent, '新译文：运行 npm install，再读新指南。');
+  assert.match(doc.getElementById('p1').textContent, /新译文/);
+  assert.doesNotMatch(doc.getElementById('p1').textContent, /旧译文|旧指南/);
 });
 
 test('null, unmatched and corrupted archives leave the page unchanged', () => {

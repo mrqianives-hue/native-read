@@ -140,6 +140,15 @@ async function toggleTab(tab) {
   }
 
   try {
+    // Mark the isolated world first so the freshly injected content script
+    // skips its initial archive auto-apply; the TOGGLE message below should
+    // decide whether to translate or restore, not race the auto-apply.
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        globalThis.__nativeReadSkipAutoApply__ = true;
+      },
+    });
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content.js'],

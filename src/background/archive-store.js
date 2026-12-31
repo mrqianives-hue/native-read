@@ -19,7 +19,14 @@ export function createArchiveStore(indexedDBImpl = globalThis.indexedDB) {
           db.createObjectStore(STORE_NAME, { keyPath: 'id' });
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error || new Error('无法打开归档数据库。'));
       request.onblocked = () => reject(new Error('归档数据库被其他页面占用。'));
     }).catch((error) => {
@@ -45,6 +52,22 @@ export function createArchiveStore(indexedDBImpl = globalThis.indexedDB) {
     });
   }
 
+  async function runWrite(operation) {
+    const db = await openDb();
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const done = transactionComplete(tx);
+    try {
+      const result = operation(tx.objectStore(STORE_NAME));
+      await done;
+      return result;
+    } catch (error) {
+      // Observe the transaction outcome so a synchronous request throw cannot
+      // leave an orphaned unhandled rejection behind.
+      await done.catch(() => {});
+      throw error;
+    }
+  }
+
   return {
     async get(id) {
       const db = await openDb();
@@ -54,20 +77,12 @@ export function createArchiveStore(indexedDBImpl = globalThis.indexedDB) {
     },
 
     async put(record) {
-      const db = await openDb();
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const done = transactionComplete(tx);
-      tx.objectStore(STORE_NAME).put(record);
-      await done;
+      await runWrite((store) => store.put(record));
       return record;
     },
 
     async remove(id) {
-      const db = await openDb();
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const done = transactionComplete(tx);
-      tx.objectStore(STORE_NAME).delete(id);
-      await done;
+      await runWrite((store) => store.delete(id));
     },
 
     async list() {

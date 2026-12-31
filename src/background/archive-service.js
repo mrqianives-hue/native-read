@@ -1,5 +1,11 @@
 import { MSG } from '../shared/protocol.js';
-import { buildArchiveRecord, isValidArchive, makeArchiveId, summarizeArchive } from '../shared/archive.js';
+import {
+  buildArchiveRecord,
+  isValidArchive,
+  makeArchiveId,
+  pageKeyFromUrl,
+  summarizeArchive,
+} from '../shared/archive.js';
 import { publicPrefs } from '../shared/settings.js';
 
 function invalid(message) {
@@ -16,6 +22,7 @@ export async function handleArchiveMessage(
     case MSG.ARCHIVE_GET: {
       const pageKey = typeof message.pageKey === 'string' ? message.pageKey : '';
       if (!pageKey) return invalid('缺少页面地址。');
+      if (pageKeyFromUrl(pageKey) !== pageKey) return invalid('页面地址无效。');
       const prefs = publicPrefs(await loadSettings());
       const record = await store.get(makeArchiveId(pageKey, prefs.targetLanguage));
       return { ok: true, archive: isValidArchive(record) ? record : null, prefs };

@@ -81,16 +81,34 @@ const launchOptions = {
 if (chromePath) launchOptions.executablePath = chromePath;
 else launchOptions.channel = 'chromium';
 
-const context = await chromium.launchPersistentContext(profile, launchOptions);
-
 const problems = [];
-function watch(page, label) {
-  page.on('pageerror', (error) => problems.push(`${label} pageerror: ${error.message}`));
+const pageLabels = new WeakMap();
+const watchedPages = new WeakSet();
+
+function pageLabel(page) {
+  return pageLabels.get(page) || (page.url().includes('/options.html') ? 'options' : 'page');
+}
+
+function attachPageWatch(page) {
+  if (!page || watchedPages.has(page)) return page;
+  watchedPages.add(page);
+  page.on('pageerror', (error) => problems.push(`${pageLabel(page)} pageerror: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`${label} console.error: ${message.text()}`);
+    if (message.type() === 'error') problems.push(`${pageLabel(page)} console.error: ${message.text()}`);
   });
   return page;
 }
+
+function watch(page, label) {
+  pageLabels.set(page, label);
+  return attachPageWatch(page);
+}
+
+const context = await chromium.launchPersistentContext(profile, launchOptions);
+// Watch pages from creation so the options page opened by onInstalled cannot
+// load and log errors before getOptionsPage() returns it.
+context.on('page', (page) => attachPageWatch(page));
+for (const page of context.pages()) attachPageWatch(page);
 
 let [sw] = context.serviceWorkers();
 if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15000 });
@@ -694,6 +712,35 @@ try {
   );
   assert.equal(overwrittenNodes, autoRestored.translatedNodes);
   pass('re-translation overwrites the archive and reloading still applies unique entries');
+
+  // Auto-restore is local-only and must still work when the service is unconfigured.
+  await patchStoredSettings({
+    provider: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKey: '',
+  });
+  const beforeUnconfigured = await (await fetch(`${BASE}/__stats`)).json();
+  await page.reload({ waitUntil: 'load' });
+  const unconfiguredAuto = await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已从本地归档还原',
+    'auto restored without API key',
+  );
+  assert.equal(unconfiguredAuto.archive, null);
+  const unconfiguredNodes = await page.evaluate(
+    () => document.querySelectorAll('main [data-native-read]').length,
+  );
+  assert.equal(unconfiguredNodes, autoRestored.translatedNodes);
+  const afterUnconfigured = await (await fetch(`${BASE}/__stats`)).json();
+  assert.equal(afterUnconfigured.requestCount, beforeUnconfigured.requestCount);
+  pass('archived page auto-restores locally even when the translation service is not configured');
+  await patchStoredSettings({
+    provider: 'custom',
+    baseUrl: `${BASE}/v1`,
+    model: 'mock-translator',
+    apiKey: '',
+  });
 
   // ---------------------------------------------------------------- archive management
   await options.reload();
