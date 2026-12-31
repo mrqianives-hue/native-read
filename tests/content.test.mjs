@@ -99,6 +99,113 @@ test('collection skips code, controls, hidden nodes, aria-hidden blocks and exis
   assert.equal(heading.textContent, '#Tips and tricks');
 });
 
+test('interactive roots are skipped, while task-list checkboxes stay translatable', () => {
+  const doc = makeDocument(`
+    <div id="root">
+      <div id="editable" contenteditable="true">Editable area text.</div>
+      <div id="textbox" role="textbox">Role textbox content.</div>
+      <ul>
+        <li id="task"><input id="cb" type="checkbox" checked disabled /> Build something useful</li>
+        <li id="text-row"><input type="text" value="x" /> Text input row</li>
+        <li>Normal list item text</li>
+      </ul>
+    </div>`);
+  const root = doc.getElementById('root');
+  const { units } = collectUnits(doc, { root, targetLanguage: 'zh-CN' });
+  assert.deepEqual(
+    units.map((unit) => unit.source),
+    ['<x0/> Build something useful', 'Normal list item text'],
+  );
+
+  const checkbox = doc.getElementById('cb');
+  checkbox.checked = false; // live property differs from the initial checked attribute
+  const record = applyUnitTranslation(doc, units[0], '<x0/> 做点有用的东西', 'zh-CN');
+  const li = doc.getElementById('task');
+  const renderedCheckbox = li.querySelector('input[type="checkbox"]');
+  assert.equal(renderedCheckbox.checked, false);
+  assert.equal(renderedCheckbox.disabled, true);
+  assert.equal(li.textContent.trim(), '做点有用的东西');
+  assert.match(doc.getElementById('editable').textContent, /Editable area text/);
+
+  // A user toggling the rendered copy while translated is carried back to the
+  // original checkbox when the original nodes are restored.
+  renderedCheckbox.checked = true;
+  restoreRecord(record);
+  assert.equal(li.querySelector('input[type="checkbox"]'), checkbox);
+  assert.equal(checkbox.checked, true);
+  assert.match(li.textContent, /Build something useful/);
+});
+
+test('hidden inline nodes and named anchors are preserved as opaque markers', () => {
+  const doc = makeDocument(`
+    <div id="root">
+      <p id="p">Read the <span id="tip" class="tooltip" style="display: none">extra hint</span>guide and <a name="legacy"></a>continue.</p>
+    </div>`);
+  const { units } = collectUnits(doc, { root: doc.getElementById('root'), targetLanguage: 'zh-CN' });
+  assert.equal(units[0].source, 'Read the <x0/>guide and <x1/>continue.');
+
+  const p = doc.getElementById('p');
+  const original = p.innerHTML;
+  const record = applyUnitTranslation(doc, units[0], '读一读<x0/>指南，然后<x1/>继续。', 'zh-CN');
+  assert.equal(p.textContent, '读一读extra hint指南，然后继续。');
+  const tip = p.querySelector('#tip');
+  assert.equal(tip.style.display, 'none');
+  assert.equal(tip.textContent, 'extra hint');
+  assert.ok(p.querySelector('a[name="legacy"]'));
+  restoreRecord(record);
+  assert.equal(p.innerHTML, original);
+});
+
+test('blocks that literally contain marker-like text are left untouched', () => {
+  const doc = makeDocument(`
+    <div id="root">
+      <p>Use literal &lt;t0&gt; tags carefully.</p>
+      <p>Another &lt;x0/&gt; example.</p>
+      <p>Normal sentence.</p>
+    </div>`);
+  const { units } = collectUnits(doc, { root: doc.getElementById('root'), targetLanguage: 'zh-CN' });
+  assert.deepEqual(
+    units.map((unit) => unit.source),
+    ['Normal sentence.'],
+  );
+});
+
+test('restore never overwrites newer page content placed into the same element', () => {
+  const doc = makeDocument(`
+    <div id="root">
+      <p id="p">Original paragraph text with <code>npm</code>.</p>
+      <div id="box">Loose run text<p id="inner">Paragraph in box.</p></div>
+    </div>`);
+  const { units } = collectUnits(doc, { root: doc.getElementById('root'), targetLanguage: 'zh-CN' });
+  assert.deepEqual(
+    units.map((unit) => unit.source),
+    ['Original paragraph text with <x0/>.', 'Loose run text', 'Paragraph in box.'],
+  );
+
+  const records = translateUnits(doc, units, {
+    s0: '原来的段落文字，带 <x0/>。',
+    s1: '零散的开头文字',
+    s2: '盒子里的段落。',
+  });
+  const p = doc.getElementById('p');
+  const wrapper = doc.querySelector('[data-native-read="translated-run"]');
+
+  // Simulate a router reusing the same nodes for a new route before our
+  // navigation watcher fires.
+  p.textContent = 'Router injected new route content.';
+  wrapper.textContent = 'Router injected wrapper content.';
+
+  for (let index = records.length - 1; index >= 0; index -= 1) restoreRecord(records[index]);
+
+  assert.equal(p.textContent, 'Router injected new route content.');
+  assert.equal(p.hasAttribute('data-native-read'), false);
+  assert.equal(p.hasAttribute('lang'), false);
+  assert.equal(wrapper.textContent, 'Router injected wrapper content.');
+  assert.equal(wrapper.hasAttribute('data-native-read'), false);
+  assert.equal(wrapper.hasAttribute('lang'), false);
+  assert.equal(doc.getElementById('inner').textContent, 'Paragraph in box.');
+});
+
 test('blockified inline elements stay inline unless they wrap real blocks', () => {
   const doc = makeDocument(`
     <div id="root">

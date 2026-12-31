@@ -12,7 +12,7 @@ export class RenderError extends Error {
  * inline elements, plain text nodes, and validated opaque elements can end
  * up in the result. No HTML from the model is ever interpreted.
  */
-export function renderTranslatedFragment(doc, translated, tokens) {
+export function renderTranslatedFragment(doc, translated, tokens, onOpaqueClone) {
   const text = String(translated ?? '');
   const tokenById = new Map(tokens.map((token) => [token.id, token]));
   const used = new Set();
@@ -57,7 +57,15 @@ export function renderTranslatedFragment(doc, translated, tokens) {
     if (!token || token.kind !== 'opaque') throw new RenderError(`找不到保留标记 ${raw} 对应的原节点`);
     if (used.has(id)) throw new RenderError(`保留标记 ${raw} 被重复使用`);
     used.add(id);
-    stack[stack.length - 1].container.appendChild(token.node.cloneNode(true));
+    const clone = token.node.cloneNode(true);
+    // cloneNode copies attributes, not live form state. Task-list checkboxes
+    // (GitHub READMEs) may have been toggled by the user, so sync the property.
+    if (token.node.tagName === 'INPUT' && (token.node.type === 'checkbox' || token.node.type === 'radio')) {
+      clone.checked = token.node.checked;
+      clone.indeterminate = token.node.indeterminate;
+    }
+    onOpaqueClone?.(token.node, clone);
+    stack[stack.length - 1].container.appendChild(clone);
   }
 
   const tail = text.slice(lastIndex);

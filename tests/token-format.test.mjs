@@ -40,6 +40,17 @@ test('markers may move with word order but must all be preserved', () => {
   assert.equal(validateTranslationTokens(wrongPair, source).ok, false);
 });
 
+test('nested marker ownership cannot be restructured', () => {
+  const source = 'See <t0>the <t1>quick guide</t1></t0> and run <x2/>.';
+  assert.equal(validateTranslationTokens('先运行 <x2/>，再看<t0><t1>快速指南</t1></t0>。', source).ok, true);
+
+  const splitLink = '看<t1>快速指南</t1><t0></t0>，再运行 <x2/>。';
+  assert.equal(validateTranslationTokens(splitLink, source).ok, false);
+
+  const escapedCode = '现在运行<t0>使用</t0><x1/>。';
+  assert.equal(validateTranslationTokens(escapedCode, 'Run <t0>using <x1/></t0> now.').ok, false);
+});
+
 test('source without markers rejects translations that invent markers', () => {
   assert.equal(validateTranslationTokens('你好 <t0>世界</t0>', 'Hello world').ok, false);
   assert.equal(validateTranslationTokens('你好，世界。', 'Hello world').ok, true);

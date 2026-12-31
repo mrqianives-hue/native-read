@@ -28,12 +28,19 @@ test('options page renders settings, handles provider switching, validation, sav
     sample: '你好！这是一次快速的连接测试。',
     latencyMs: 1234,
   };
+  let deferNextTest = null;
 
   window.chrome = {
     runtime: {
       getManifest: () => ({ version: '0.1.0' }),
       sendMessage: (message, callback) => {
         sent.push(message);
+        if (message.type === 'NR_TEST_CONNECTION' && deferNextTest) {
+          const deferred = deferNextTest;
+          deferNextTest = null;
+          deferred(message, callback);
+          return;
+        }
         queueMicrotask(() => callback(testResponse));
       },
     },
@@ -166,6 +173,26 @@ test('options page renders settings, handles provider switching, validation, sav
     assert.equal(testMessage.config.targetLanguage, 'zh-TW');
     assert.equal(testMessage.config.style, 'natural');
     assert.equal(testMessage.config.scope, 'page');
+
+    // Editing a field invalidates the previous result, including a pending request.
+    let releaseDeferredTest = null;
+    deferNextTest = (_message, callback) => {
+      releaseDeferredTest = () => callback({ ok: true, sample: '过期的测试结果', latencyMs: 9999 });
+    };
+    doc.getElementById('test-button').click();
+    await waitFor(() => doc.getElementById('test-status').dataset.kind === 'pending', 'pending test');
+    assert.equal(doc.getElementById('test-button').disabled, true);
+    doc.getElementById('model').value = 'mock-translator-edited';
+    doc.getElementById('model').dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(doc.getElementById('test-status').dataset.kind, 'idle');
+    assert.match(doc.getElementById('test-status').textContent, /配置已修改/);
+    assert.equal(doc.getElementById('test-button').disabled, false);
+    releaseDeferredTest();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(doc.getElementById('test-status').dataset.kind, 'idle');
+    assert.doesNotMatch(doc.getElementById('test-status').textContent, /连接正常|过期的测试结果/);
+    doc.getElementById('model').value = 'mock-translator';
+    doc.getElementById('model').dispatchEvent(new window.Event('input', { bubbles: true }));
 
     // Failed connection test shows the provider error.
     testResponse = { ok: false, error: { code: 'AUTH_FAILED', message: 'API Key 无效或没有访问权限（HTTP 401）。' } };

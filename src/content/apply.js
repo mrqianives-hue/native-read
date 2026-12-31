@@ -23,7 +23,12 @@ function unitIsFresh(unit, container) {
  * original nodes detached (not destroyed), so restore is lossless.
  */
 export function applyUnitTranslation(doc, unit, translated, htmlLang) {
-  const fragment = renderTranslatedFragment(doc, translated, unit.tokens);
+  const formStatePairs = [];
+  const fragment = renderTranslatedFragment(doc, translated, unit.tokens, (original, clone) => {
+    if (original.tagName === 'INPUT' && (original.type === 'checkbox' || original.type === 'radio')) {
+      formStatePairs.push({ original, clone });
+    }
+  });
 
   if (unit.kind === 'block') {
     const root = unit.root;
@@ -45,6 +50,8 @@ export function applyUnitTranslation(doc, unit, translated, htmlLang) {
       hadLang,
       previousLang,
       translated,
+      renderedText: root.textContent,
+      formStatePairs,
     };
   }
 
@@ -65,20 +72,59 @@ export function applyUnitTranslation(doc, unit, translated, htmlLang) {
     wrapper,
     originalNodes: nodes,
     translated,
+    renderedText: wrapper.textContent,
+    formStatePairs,
   };
 }
 
+function restoreLang(root, record) {
+  if (record.hadLang) root.setAttribute('lang', record.previousLang ?? '');
+  else root.removeAttribute('lang');
+}
+
+function syncFormStateBack(record) {
+  for (const { original, clone } of record.formStatePairs || []) {
+    original.checked = clone.checked;
+    original.indeterminate = clone.indeterminate;
+  }
+}
+
+/**
+ * Restore the original nodes only when this element still contains the
+ * translation we wrote. If a SPA router reused the same element and put new
+ * content inside, overwriting it with our stale originalNodes would corrupt
+ * the new page. In that case just drop our bookkeeping attributes.
+ */
 export function restoreRecord(record) {
   if (!record) return;
+
   if (record.kind === 'block') {
-    record.root.replaceChildren(...record.originalNodes);
-    record.root.removeAttribute('data-native-read');
-    if (record.hadLang) record.root.setAttribute('lang', record.previousLang ?? '');
-    else record.root.removeAttribute('lang');
+    const root = record.root;
+    const stillOurs = root.getAttribute('data-native-read') === 'translated';
+    if (stillOurs && root.textContent === record.renderedText) {
+      syncFormStateBack(record);
+      root.replaceChildren(...record.originalNodes);
+      root.removeAttribute('data-native-read');
+      restoreLang(root, record);
+      return;
+    }
+    if (stillOurs) {
+      root.removeAttribute('data-native-read');
+      restoreLang(root, record);
+    }
     return;
   }
 
-  if (record.wrapper?.isConnected) {
-    record.wrapper.replaceWith(...record.originalNodes);
+  const wrapper = record.wrapper;
+  if (!wrapper?.isConnected) return;
+  const stillOurs = wrapper.getAttribute('data-native-read') === 'translated-run';
+  if (stillOurs && wrapper.textContent === record.renderedText) {
+    syncFormStateBack(record);
+    wrapper.replaceWith(...record.originalNodes);
+    return;
+  }
+  if (stillOurs) {
+    wrapper.removeAttribute('data-native-read');
+    wrapper.removeAttribute('lang');
   }
 }

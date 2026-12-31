@@ -58,6 +58,7 @@ let currentProvider = DEFAULT_SETTINGS.provider;
 const keyDrafts = {};
 let dirty = false;
 let toastTimer = null;
+let testSeq = 0;
 
 function selectedValue(name) {
   return els.form.querySelector(`input[name="${name}"]:checked`)?.value || '';
@@ -240,6 +241,14 @@ function populateForm(settings) {
   }
 }
 
+function invalidateTestStatus() {
+  if (els.testStatus.dataset.kind === 'idle') return;
+  testSeq += 1;
+  els.testButton.disabled = false;
+  els.testButton.classList.remove('is-loading');
+  setTestStatus('idle', '配置已修改，请重新测试连接。');
+}
+
 async function handleTest() {
   const check = validateSettings(readForm());
   if (!check.ok) {
@@ -248,12 +257,14 @@ async function handleTest() {
     return;
   }
 
+  const seq = ++testSeq;
   els.testButton.disabled = true;
   els.testButton.classList.add('is-loading');
   setTestStatus('pending', '正在连接模型并试译一句话，通常需要几秒…');
 
   try {
     const response = await sendRuntimeMessage({ type: MSG.TEST_CONNECTION, config: check.settings });
+    if (seq !== testSeq) return;
     if (response?.ok) {
       const seconds = (Math.max(0, response.latencyMs || 0) / 1000).toFixed(1);
       const fullSample = String(response.sample || '').replace(/\s+/g, ' ').trim();
@@ -263,10 +274,13 @@ async function handleTest() {
       setTestStatus('error', response?.error?.message || '连接失败，请检查配置。');
     }
   } catch (error) {
+    if (seq !== testSeq) return;
     setTestStatus('error', `测试请求没有发出去：${error?.message || '未知错误'}`);
   } finally {
-    els.testButton.disabled = false;
-    els.testButton.classList.remove('is-loading');
+    if (seq === testSeq) {
+      els.testButton.disabled = false;
+      els.testButton.classList.remove('is-loading');
+    }
   }
 }
 
@@ -297,12 +311,14 @@ function bindEvents() {
     if (target?.name === 'provider') return;
     setDirty(true);
     if (target?.id) clearErrors([target.id]);
+    invalidateTestStatus();
   });
 
   els.form.addEventListener('change', (event) => {
     const target = event.target;
     if (target?.name === 'provider') return;
     setDirty(true);
+    invalidateTestStatus();
   });
 
   els.form.addEventListener('submit', (event) => void handleSubmit(event));

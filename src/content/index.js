@@ -68,6 +68,29 @@ export function initContent() {
     sendRuntimeMessage({ type: MSG.OPEN_OPTIONS }).catch(() => {});
   }
 
+  function openSettingsAndDismiss(overlay) {
+    overlay.hide();
+    openSettings();
+  }
+
+  let navigationTimer = null;
+  let lastPageKey = pageKey();
+
+  function stopNavigationWatch() {
+    if (navigationTimer !== null) {
+      clearInterval(navigationTimer);
+      navigationTimer = null;
+    }
+  }
+
+  function ensureNavigationWatch() {
+    if (navigationTimer !== null) return;
+    navigationTimer = setInterval(() => {
+      handleNavigationEvent();
+      if (state.phase === 'idle' && state.records.length === 0) stopNavigationWatch();
+    }, 400);
+  }
+
   function cancelActiveRun() {
     const run = state.run;
     if (!run) return;
@@ -90,6 +113,7 @@ export function initContent() {
 
   function restoreAndReset() {
     cancelActiveRun();
+    stopNavigationWatch();
     restoreRecords();
     state.phase = 'idle';
     state.run = null;
@@ -124,7 +148,7 @@ export function initContent() {
       overlay.showError({
         title,
         detail: error.message,
-        primary: { label: '打开设置', onClick: openSettings },
+        primary: { label: '打开设置', onClick: () => openSettingsAndDismiss(overlay) },
         secondary: { label: '关闭', onClick: () => overlay.hide() },
       });
       return;
@@ -135,7 +159,7 @@ export function initContent() {
       detail: error.message,
       primary: { label: '重试', onClick: () => void retryTranslation() },
       secondary: { label: '关闭', onClick: () => overlay.hide() },
-      onSettings: openSettings,
+      onSettings: () => openSettingsAndDismiss(overlay),
     });
   }
 
@@ -169,6 +193,7 @@ export function initContent() {
 
     state.phase = 'idle';
     state.run = null;
+    stopNavigationWatch();
     showErrorOverlay(overlay, run.firstError || { code: 'UNKNOWN', message: '翻译没有成功，请稍后再试。' });
   }
 
@@ -255,6 +280,7 @@ export function initContent() {
     state.run = run;
     state.phase = 'starting';
     state.records = [];
+    ensureNavigationWatch();
 
     try {
       const response = await sendRuntimeMessage({ type: MSG.GET_PREFS });
@@ -265,10 +291,11 @@ export function initContent() {
       if (!configured) {
         state.phase = 'idle';
         state.run = null;
+        stopNavigationWatch();
         overlay.showError({
           title: '先配置翻译服务',
           detail: '填入你的模型 API Key 后，就能开始把网页改写成母语了。',
-          primary: { label: '打开设置', onClick: openSettings },
+          primary: { label: '打开设置', onClick: () => openSettingsAndDismiss(overlay) },
           secondary: { label: '稍后再说', onClick: () => overlay.hide() },
         });
         return 'idle';
@@ -291,6 +318,7 @@ export function initContent() {
       if (units.length === 0) {
         state.phase = 'idle';
         state.run = null;
+        stopNavigationWatch();
         overlay.showNotice({
           title: '没有找到可翻译的正文',
           detail: '这一页可能已经是目标语言，或者主要内容是代码和图片。',
@@ -340,6 +368,7 @@ export function initContent() {
 
     if (state.phase === 'starting' || state.phase === 'translating') {
       cancelActiveRun();
+      stopNavigationWatch();
       restoreRecords();
       state.phase = 'idle';
       state.run = null;
@@ -348,6 +377,7 @@ export function initContent() {
     }
 
     if (state.phase === 'translated') {
+      stopNavigationWatch();
       restoreRecords();
       state.phase = 'idle';
       state.run = null;
@@ -359,13 +389,16 @@ export function initContent() {
     return state.phase;
   }
 
-  let lastPageKey = pageKey();
   function handleNavigationEvent() {
     const nextKey = pageKey();
     if (nextKey === lastPageKey) return;
     lastPageKey = nextKey;
-    if (state.phase === 'idle' && state.records.length === 0) return;
+    if (state.phase === 'idle' && state.records.length === 0) {
+      stopNavigationWatch();
+      return;
+    }
     cancelActiveRun();
+    stopNavigationWatch();
     state.phase = 'idle';
     state.run = null;
     restoreRecords();
@@ -376,6 +409,7 @@ export function initContent() {
   document.addEventListener('turbo:load', handleNavigationEvent);
   document.addEventListener('pjax:end', handleNavigationEvent);
   document.addEventListener('astro:page-load', handleNavigationEvent);
+  window.navigation?.addEventListener('currententrychange', handleNavigationEvent);
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== MSG.TOGGLE) return false;

@@ -13,7 +13,7 @@
 - **按意思重写，不逐词对译。** 默认标准是“聪明的初中生也能一遍读懂”：拆长句、理顺逻辑、把技术黑话讲成人话，但不删限定条件、不添加原文没有的内容。
 - **原地替换，保留页面结构。** 标题层级、段落、列表、表格、引用、链接（`href` 不变）、加粗、行内代码和代码块都会保留；链接文字和加粗词可以跟着中文语序移动。
 - **一键还原，原样回来。** 再点一次工具栏图标即可恢复原文；原来的 DOM 节点（连同站点绑定的点击事件）会完整放回。
-- **只翻该翻的。** 按钮、输入框、脚本、样式、代码块、已隐藏的内容和已经是目标语言的段落会被跳过。
+- **只翻该翻的。** 按钮、输入框、脚本、样式、代码块、已隐藏的区块和已经是目标语言的段落会被跳过；GitHub README 任务列表里的复选框会原样保留（包括当前勾选状态）。
 - **长文也快。** 相邻段落按 2800 字符 / 10 段分组，2 路并发请求，译好一组就立刻替换一组；右下角浮层显示进度，可随时取消、重试或还原。
 - **不绑死服务商。** 内置 DeepSeek、OpenAI、OpenRouter、Ollama 本地、自定义（任意兼容 OpenAI `/chat/completions` 的接口）。
 - **隐私优先。** 没有账号、没有服务器、没有统计埋点。API Key 只保存在本机 `chrome.storage.local`，由扩展后台直接请求你配置的接口。
@@ -22,7 +22,7 @@
 
 ### 方式一：下载 Release（推荐）
 
-1. 打开 [Releases](https://github.com/mrqianives-hue/native-read/releases/latest)，下载 `native-read-v0.1.0.zip` 并解压到一个固定目录。
+1. 打开 [Releases](https://github.com/mrqianives-hue/native-read/releases/latest)，下载最新的 `native-read-*.zip` 并解压到一个固定目录。
 2. 在 Chrome 地址栏打开 `chrome://extensions`，打开右上角的「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选择解压后的目录（里面直接能看到 `manifest.json`）。
 4. 首次安装会自动打开设置页；之后在工具栏的拼图菜单里把「母语阅读」固定到工具栏即可。
@@ -60,7 +60,7 @@ npm run build
 | Ollama 本地 | `http://localhost:11434/v1` | `qwen3:8b` | 正文不出本机；可换成任何已拉取的模型 |
 | 自定义 | 自行填写 | 自行填写 | 兼容 OpenAI `/chat/completions` 的中转、vLLM 等 |
 
-扩展会自动在 Base URL 后补上 `/chat/completions`。如果服务商不支持 `response_format: json_object` 或 `temperature`，会自动降级重试。
+扩展会自动在 Base URL 后补上 `/chat/completions`。为保护密钥，远程 API 地址必须使用 `https://`；只有本机回环地址（`localhost`、`127.0.0.1`、`[::1]`）允许 `http://`。如果服务商不支持 `response_format: json_object` 或 `temperature`，会自动降级重试。
 
 ### 译本偏好
 
@@ -98,7 +98,7 @@ npm run build
 - 只支持 Chromium 内核浏览器（Chrome / Edge 等），最低 Chrome 109，Manifest V3。
 - 不处理 `chrome://`、Chrome 应用商店、内置 PDF 阅读器、跨域 iframe、封闭 Shadow DOM、Canvas 和图片里的文字。
 - 翻译完成后才懒加载出来的内容不会自动补翻；重新点两次图标（还原 → 再翻译）即可。
-- 在 GitHub 等 Turbo/PJAX/Astro 单页跳转后，旧译文会自动清理并还原为原文；新页面需要再点一次图标。
+- 在 GitHub 等 Turbo/PJAX/Astro 单页跳转或 `pushState` 路由切换后，旧译文会自动清理，并只还原仍属于本次译文的节点；新页面需要再点一次图标。
 - 没有流式输出，按批次显示进度；长文档的等待时间取决于你选择的服务商和网络。
 - 改写质量取决于所配置的模型；弱模型可能返回占位标记错误，扩展会自动要求模型修正一次，仍失败时保留该处原文并提示重试。
 - 所有翻译结果都是模型生成，请对关键安全信息、许可证条款等保留原文核对；随时可以一键还原原文。
@@ -109,13 +109,13 @@ npm run build
 npm ci                 # 安装依赖
 npm run icons          # 可选：由 public/icons/icon.svg 重新生成 PNG 图标
 npm run build          # 构建扩展到 dist/native-read
-npm test               # 41 个单元 / jsdom 集成测试
+npm test               # 49 个单元 / jsdom 集成测试
 npm run test:e2e       # 真实 Chromium 端到端测试（Playwright + 本地 mock 模型）
-npm run package        # 构建并打包 release/native-read-v0.1.0.zip
+npm run package        # 构建并打包 release/native-read-v<版本>.zip
 npm run check          # 单元测试 + 构建
 ```
 
-- `npm run test:e2e` 会先构建扩展，然后启动一个本地 OpenAI 兼容 mock 服务和模拟 GitHub README 的测试页，加载真实扩展并验证 16 项检查：快捷键注册、设置保存与连接测试、正文/整页翻译、链接与代码保留、还原后 DOM 完全一致及事件监听恢复、取消请求、401 错误、未配置提示、格式错误自动修复。需要先安装浏览器：
+- `npm run test:e2e` 会先构建扩展，然后启动一个本地 OpenAI 兼容 mock 服务和模拟 GitHub README 的测试页，加载真实扩展并验证 18 项检查：快捷键注册、设置保存与连接测试、正文/整页翻译、链接与代码保留、还原后 DOM 完全一致及事件监听恢复、取消请求、401 错误、未配置提示与「打开设置」收起浮层、格式错误自动修复、`pushState` 单页导航保护。需要先安装浏览器：
 
   ```bash
   npx playwright install chromium

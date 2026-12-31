@@ -11,8 +11,9 @@ import {
   testTranslationConnection,
   translateSegments,
 } from './provider.js';
+import { createRunRegistry } from './runs.js';
 
-const activeRuns = new Map();
+const runs = createRunRegistry();
 
 async function loadSettings() {
   const stored = await chrome.storage.local.get('settings');
@@ -33,10 +34,12 @@ async function handleTranslateBatch(message) {
   const runId = String(message.runId || '');
   if (!runId) return { ok: false, error: { code: 'INVALID_REQUEST', message: '缺少任务编号。' } };
 
-  const controller = new AbortController();
-  activeRuns.set(runId, controller);
+  const controller = runs.begin(runId);
 
   try {
+    if (controller.signal.aborted) {
+      return { ok: false, error: { code: 'CANCELLED', message: '已取消翻译。' } };
+    }
     const settings = await loadSettings();
     const translations = await translateSegments({
       segments: message.segments,
@@ -48,7 +51,7 @@ async function handleTranslateBatch(message) {
   } catch (error) {
     return { ok: false, error: errorPayload(error) };
   } finally {
-    if (activeRuns.get(runId) === controller) activeRuns.delete(runId);
+    runs.end(runId, controller);
   }
 }
 
@@ -92,9 +95,7 @@ async function handleMessage(message) {
     case MSG.TRANSLATE_BATCH:
       return handleTranslateBatch(message);
     case MSG.CANCEL_TRANSLATION: {
-      const runId = String(message.runId || '');
-      const controller = activeRuns.get(runId);
-      if (controller) controller.abort();
+      runs.cancel(String(message.runId || ''));
       return { ok: true };
     }
     case MSG.TEST_CONNECTION:

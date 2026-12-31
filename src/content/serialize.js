@@ -34,7 +34,8 @@ function isMediaLike(el) {
 
 function hasRenderableContent(el) {
   if (el.textContent && el.textContent.trim()) return true;
-  if (el.id || (el.classList && el.classList.length > 0)) return true;
+  if (el.id || el.hasAttribute('name') || el.hasAttribute('role')) return true;
+  if (el.classList && el.classList.length > 0) return true;
   if (el.hasAttribute('style') || el.hasAttribute('title') || el.hasAttribute('aria-label')) return true;
   if (isMediaLike(el)) return true;
   return Boolean(el.querySelector && el.querySelector(VISUAL_SELECTOR));
@@ -77,10 +78,15 @@ function rememberInlineToken(el, state) {
 }
 
 const DROP_SUBTREE_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'LINK', 'META', 'TITLE', 'BASE', 'PRE']);
+const LITERAL_MARKER_RE = /<\/?[tx]\d+\s*\/?>/;
 
 function serializeElement(el, state) {
   if (DROP_SUBTREE_TAGS.has(el.tagName)) return '';
-  if (isLayoutHidden(el)) return '';
+
+  // Hidden inline nodes (tooltips, popovers, labels referenced by page JS)
+  // stay in the DOM as opaque markers instead of being dropped while the
+  // block is translated. Their text is not sent to the model.
+  if (isLayoutHidden(el)) return addOpaqueToken(el, state);
 
   if (el.tagName === 'BR') return addOpaqueToken(el, state);
 
@@ -113,9 +119,22 @@ function serializeNodes(nodes, state) {
  * Turn a block (or a loose run of inline nodes) into a translatable unit.
  * Returns null when there is nothing worth sending to the model.
  */
+function hasLiteralMarkerText(node) {
+  if (node.nodeType === 3) return LITERAL_MARKER_RE.test(node.nodeValue || '');
+  if (node.nodeType !== 1 || DROP_SUBTREE_TAGS.has(node.tagName)) return false;
+  for (const child of node.childNodes) {
+    if (hasLiteralMarkerText(child)) return true;
+  }
+  return false;
+}
+
 export function buildUnit({ kind, root = null, parent = null, nodes, ctx }) {
   if (!nodes || nodes.length === 0) return null;
   if (containsInteractive(nodes)) return null;
+  // Marker-like text in the page (for example a paragraph literally showing
+  // "<t0>") would be indistinguishable from our placeholders. Leave such
+  // rare blocks untouched rather than risk corrupting them.
+  if (nodes.some((node) => hasLiteralMarkerText(node))) return null;
 
   const state = { nextId: 0, tokens: [] };
   const source = serializeNodes(nodes, state).replace(/ {2,}/g, ' ').trim();

@@ -78,6 +78,31 @@ export function tokenSignature(text) {
   return tokenMap(scan.tokens);
 }
 
+function tokenParentEdges(tokens) {
+  const stack = [];
+  const edges = [];
+  for (const token of tokens) {
+    const parent = stack.length > 0 ? `t${stack[stack.length - 1]}` : 'root';
+    if (token.type === 'open') {
+      edges.push(`${parent}>t${token.id}`);
+      stack.push(token.id);
+    } else if (token.type === 'close') {
+      stack.pop();
+    } else {
+      edges.push(`${parent}>x${token.id}`);
+    }
+  }
+  return edges.sort();
+}
+
+function sameEdges(a, b) {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
+}
+
 /**
  * Validate a model translation against the source segment.
  * Tokens may move with the translated word order, but every token must
@@ -94,6 +119,10 @@ export function validateTranslationTokens(translated, source) {
 
   if (!sameMap(tokenMap(sourceScan.tokens), tokenMap(targetScan.tokens))) {
     return { ok: false, error: '译文没有完整保留原文的占位标记（可能遗漏、新增或改动了标记）' };
+  }
+
+  if (!sameEdges(tokenParentEdges(sourceScan.tokens), tokenParentEdges(targetScan.tokens))) {
+    return { ok: false, error: '译文的占位标记改变了嵌套或归属关系（例如把链接文字、代码拆到了错误的位置）' };
   }
 
   return { ok: true, tokens: targetScan.tokens };

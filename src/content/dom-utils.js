@@ -165,7 +165,7 @@ const INLINE_DISPLAYS = new Set([
 
 export const INTERACTIVE_SELECTOR = [
   'button',
-  'input',
+  'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])',
   'select',
   'textarea',
   'option',
@@ -258,6 +258,7 @@ export function containsInteractive(nodes) {
 
 export function isBlockSkipped(el) {
   if (SKIP_BLOCK_TAGS.has(el.tagName)) return true;
+  if (el.matches(INTERACTIVE_SELECTOR)) return true;
   if (isLayoutHidden(el)) return true;
   if (el.closest('[aria-hidden="true"]')) return true;
   if (el.closest('.notranslate, [translate="no"]')) return true;

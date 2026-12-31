@@ -82,6 +82,30 @@ test('validateSettings rejects malformed URLs and reports model errors', () => {
   assert.match(ftp.errors.baseUrl, /http/);
 });
 
+test('remote endpoints must use HTTPS; only loopback hosts may use HTTP', () => {
+  const base = { provider: 'custom', model: 'm', apiKey: 'sk-x' };
+
+  for (const url of ['http://192.168.1.20:8000/v1', 'http://api.example.com/v1', 'http://0.0.0.0:8000/v1']) {
+    const check = validateSettings({ ...base, baseUrl: url });
+    assert.equal(check.ok, false, url);
+    assert.match(check.errors.baseUrl, /https:\/\//, url);
+  }
+
+  for (const url of ['http://localhost:11434/v1', 'http://127.0.0.1:8787/v1', 'http://127.0.0.2:8080/v1', 'http://[::1]:11434/v1']) {
+    const check = validateSettings({ ...base, baseUrl: url });
+    assert.equal(check.ok, true, `${url}: ${JSON.stringify(check.errors)}`);
+  }
+
+  const remoteHttps = validateSettings({ ...base, baseUrl: 'https://gateway.example.com/v1' });
+  assert.equal(remoteHttps.ok, true);
+
+  const tokenless = validateSettings({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'http://127.0.0.1:8000/v1' });
+  assert.equal(tokenless.ok, true);
+  const remoteTokenless = validateSettings({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'https://gateway.example.com/v1' });
+  assert.equal(remoteTokenless.ok, false);
+  assert.ok(remoteTokenless.errors.apiKey);
+});
+
 test('publicPrefs never leaks credentials', () => {
   const prefs = publicPrefs({
     provider: 'openai',

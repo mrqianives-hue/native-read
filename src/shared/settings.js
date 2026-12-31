@@ -137,10 +137,14 @@ export function normalizeSettings(raw = {}) {
   };
 }
 
+export function isLoopbackHost(hostname) {
+  const host = String(hostname ?? '').toLowerCase();
+  return host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.');
+}
+
 export function isLocalBaseUrl(baseUrl) {
   try {
-    const url = new URL(cleanString(baseUrl));
-    return ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(url.hostname);
+    return isLoopbackHost(new URL(cleanString(baseUrl)).hostname);
   } catch {
     return false;
   }
@@ -159,6 +163,9 @@ export function validateBaseUrl(baseUrl) {
   try {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol)) return 'API 地址需要以 http:// 或 https:// 开头';
+    if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) {
+      return '远程 API 地址必须使用 https://；只有本机 localhost / 127.0.0.1 可以使用 http://';
+    }
   } catch {
     return 'API 地址格式不正确，例如 https://api.deepseek.com/v1';
   }

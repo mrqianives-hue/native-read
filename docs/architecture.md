@@ -47,6 +47,7 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 | `src/shared/token-format.js` | 占位标记语法与校验（`<tN>…</tN>`、`<xN/>`），检查成对、嵌套、重复、完整性 |
 | `src/shared/prompt.js` | 系统提示词、风格指令、用户消息（页面标题作为背景、稳定分隔符包裹内容块） |
 | `src/background/provider.js` | 接口地址规范化、请求、错误映射、JSON/占位符校验、修复轮、重试、连接测试 |
+| `src/background/runs.js` | 每个 `runId` 的并发批次 `AbortController` 注册表与已取消任务拦截 |
 | `src/background/index.js` | Service Worker：消息路由、取消控制、注入兜底、安装时打开设置页 |
 | `src/content/collect.js` | 范围选择（仅正文 / 整页）与容器/行内片段遍历，输出翻译单元 |
 | `src/content/dom-utils.js` | 块/行内元素判定、可见性判断、交互控件检测等 DOM 工具 |
@@ -75,11 +76,12 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - `<t0>the guide</t0>`：可翻译的行内元素（链接、加粗、斜体、span 等）。模型可以翻译其中的文字，并随中文语序整体移动这对标记。
 - `<x0/>`：不翻译的行内元素（行内代码、kbd、图标、图片、换行等），以及带有 `aria-hidden` / `translate="no"` / `.notranslate` 的元素。模型必须原样保留。
 - 同一文本块内编号全局唯一；标记必须成对、正确嵌套、每个恰好出现一次。
-- 返回时 `parseTranslationResponse` 先校验源/译标记签名一致，再由 `renderTranslatedFragment` 逐 token 重建：
+- 返回时 `parseTranslationResponse` 先校验源/译标记签名一致，再校验标记的父子归属边（`root>t0`、`t0>t1`、`t0>x2` 等）完全相同：允许整对标记随语序移动，但不允许把链接文字拆到链接外、或把链接内的代码挪出去；最后由 `renderTranslatedFragment` 逐 token 重建：
   - `<tN>`：对原行内节点做 `cloneNode(false)`，保留标签、属性、`href`；
   - `<xN>`：对原节点做 `cloneNode(true)`；
   - 其余文本：`createTextNode`，绝不解析为 HTML。
-- 重建前若发现缺失/重复/未闭合标记 → 整块放弃应用；后台还有一轮带错误说明的修复重试；第二轮仍有个别段错误时只回收合法段落，其余保留原文并让用户可重试。
+- 重建前若发现缺失/重复/未闭合标记或归属关系变化 → 整块放弃应用；后台还有一轮带错误说明的修复重试；第二轮仍有个别段错误时只回收合法段落，其余保留原文并让用户可重试。
+- 若页面文本本身恰好包含与占位标记同形的字面内容（例如正文直接写着 `<t0>`），该块会被保守跳过，避免与占位符混淆导致反复失败。
 
 ### 4.3 文本块切分
 
@@ -87,7 +89,9 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - **块级容器**：标准块标签或计算样式为块级；行内标签即使用 CSS 变成 `display:block`（如标题的浮动锚点、卡片链接）仍按行内处理，除非它真的包裹块级子节点。
 - **有块级子节点的容器**：对块级子节点递归；块之间的“散落”文本/行内节点形成 run 单元，应用时包成 `<span data-native-read="translated-run">`，还原时拆掉。
 - **叶子块**（h1–h6、p、li、td、th、summary 等）整体作为一个单元，避免句子被链接或行内代码切碎。
-- **跳过**：`script/style/noscript/template/pre/code`、媒体与嵌入、按钮/输入框/表单控件、可编辑区域与交互 ARIA role；`aria-hidden`、`translate=no`、`.notranslate` 的块跳过。隐藏通过祖先 `display:none` / `visibility:hidden|collapse`、`hidden`、关闭的 `<details>` 判断；**`opacity:0` 不算隐藏**，因为很多文档站用透明浮动锚点/悬浮按钮，等悬停才显示。
+- **跳过**：`script/style/noscript/template/pre/code`、媒体与嵌入、按钮/文本输入框/下拉框等表单控件、可编辑根节点（`contenteditable`）与交互 ARIA role；`aria-hidden`、`translate=no`、`.notranslate` 的块跳过。隐藏通过祖先 `display:none` / `visibility:hidden|collapse`、`hidden`、关闭的 `<details>` 判断；**`opacity:0` 不算隐藏**，因为很多文档站用透明浮动锚点/悬浮按钮，等悬停才显示。
+- **块内隐藏节点**：可见文本块内部的隐藏行内节点（tooltip、popover、`aria-hidden` 图标、`.notranslate` 片段、空 `name` 锚点等）保留为不透明标记 `<xN/>`，不发送其中文字；它们不会因为翻译而消失，站点的悬浮交互与 JS 引用仍然有效。
+- **任务列表**：`input[type=checkbox|radio]` 不算交互阻断项，会作为不透明标记保留；重建时同步 `checked` 实时属性（而不只是 HTML 属性），还原时再把译文复选框上的勾选状态同步回原节点，所以 GitHub README 的 `- [x]` 任务列表条目既能翻译，又能保留当前勾选状态。
 - **语言过滤**：纯数字/符号、已经是目标语言（如中文占比 ≥80% 且无假名/谚文）不发送。这样二次运行不会反复翻译已译内容，也避免浪费 token。
 
 ### 4.4 无损还原与过期保护
@@ -95,7 +99,8 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - 替换块时，把原始子节点快照到记录中（不销毁），再把译文节点放进去。
 - 还原时按逆序把原始节点放回；原始 `lang` 属性恢复原值或移除；run 包装 span 替换回原节点。
 - 每个单元记录原始文本和子节点数量；应用前校对，若站点在请求期间改写了该块（如 SPA 局部刷新、输入框联动）则跳过该块并保留原文，避免覆盖新内容。
-- 页面导航采用 `pathname + search` 判定（忽略 hash，锚点跳转不重置）；监听 `popstate`、`turbo:load`、`pjax:end`、`astro:page-load`。发生真实跳转时取消在途任务、还原仍连接的块并移除浮层。
+- 还原前还会核对元素仍带有本次译文标记且文本仍等于我们写入的译文；若 SPA 路由复用了同一个 DOM 节点并装入了新内容，只清理扩展添加的属性/标记，**绝不把旧原文覆盖到新路由内容上**。
+- 页面导航采用 `pathname + search` 判定（忽略 hash，锚点跳转不重置）；监听 `popstate`、`turbo:load`、`pjax:end`、`astro:page-load`、Navigation API 的 `currententrychange`，并在有译文期间以 400ms 轮询兜底捕获 `history.pushState` / `replaceState`。发生真实跳转时取消在途任务、按上述安全规则还原并移除浮层，然后停止轮询。
 - 浮层节点在隐藏时直接从 DOM 移除，页面回到零残留状态。
 
 ## 5. 提示词与输出协议
@@ -109,11 +114,12 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 ## 6. 服务商兼容与失败处理
 
 - 请求 `POST {Base URL}/chat/completions`（若 Base URL 已是 `…/chat/completions` 则不重复拼接；会忽略 URL 的 query/hash）。
-- `Authorization: Bearer <key>` 仅在配置了 Key 时发送；Ollama 预设和 `localhost/127.0.0.1` 的自定义服务可留空 Key。
+- **传输安全**：远程 API 地址必须使用 `https://`；只有本机回环主机（`localhost`、`127.0.0.0/8`、`[::1]`）允许 `http://`。`settings.validateBaseUrl` 与 `provider.normalizeEndpoint` 都会拦截 `http://` 远程地址，避免 API Key 明文出网。
+- `Authorization: Bearer <key>` 仅在配置了 Key 时发送；Ollama 预设和回环地址上的自定义服务可留空 Key。
 - **兼容降级**：若返回 HTTP 400 且错误信息指向 `response_format` / `json_object`，自动去掉 JSON mode 重试；若指向 `temperature`，自动去掉 temperature 重试。
 - **输出修复**：JSON 不合法、缺少 id、译文为空、占位标记缺失/重复/嵌套错误时，把上次输出作为 assistant 消息附回并附上具体问题，再请求一次。第二次仍有个别段错误时只回收合法段落，其余由内容脚本保留原文并标记为部分失败。
 - **网络重试**：网络错误、408/429/5xx 最多额外重试 2 次，指数退避 700ms → 1400ms。401/403/404/400 不重试并映射为可操作的中文提示。
-- **取消**：每个翻译任务有 `runId` 与独立 `AbortController`；`CANCEL_TRANSLATION` 会中止在途请求，内容脚本同时忽略迟到响应。
+- **取消**：`createRunRegistry` 为每个 `runId` 维护一个 `AbortController` 集合（同一任务的 2 个并发批次都在其中），并记录已取消的 `runId`（5 分钟 TTL）。`CANCEL_TRANSLATION` 会中止该任务的全部在途批次，取消之后才到达的批次也会立刻得到已中止的 signal；内容脚本同时忽略迟到响应。
 - 每次批次请求只发送该批文本、页面标题和提示词；不发送 HTML、链接地址、代码实现、Cookie 或 API Key 之外的凭据。
 
 ## 7. 内容脚本状态机
@@ -133,13 +139,14 @@ idle ──点击/快捷键──▶ starting ──collectUnits 完成──▶
 
 - 设置页是 vanilla HTML/CSS/JS，由 esbuild 打包 `options.js`；无框架依赖。
 - 服务商切换时把当前 Key 暂存在内存草稿中，切回可恢复；切换服务商时不会把旧服务商的 Key 误发给新服务商。
-- 「测试连接」用当前表单草稿发起一次极小的真实翻译（`Hello! This is a quick connection test.`），验证地址、Key、模型名、JSON 输出和占位规范是否都工作。
+- 「测试连接」用当前表单草稿发起一次极小的真实翻译（`Hello! This is a quick connection test.`），验证地址、Key、模型名、JSON 输出和占位规范是否都工作。任何字段改动都会使旧的成功/失败状态失效；尚未返回的测试请求也会被序号机制作废旧响应。
 - 浮层挂载在独立 Shadow DOM 中，样式通过 `CSSStyleSheet` + `adoptedStyleSheets` 注入（不支持时回退 `<style>`），避免站点 CSS 冲突或页面 CSP 干扰；`[hidden]` 强制 `display:none`。
+- 错误浮层里的「打开设置」在打开设置页前会收起浮层；已翻译状态下的设置按钮则保留浮层，方便回来继续还原。
 
 ## 9. 验证策略
 
-- **单元 / jsdom 集成测试（41 项）**：设置校验、语言判断、提示词规则、JSON/占位校验、格式降级、重试与取消、范围选择、隐藏/跳过规则、行内/块级切分、混合容器 run 包装、DOM 重建与 HTML 注入防护、过期单元拒绝、无损还原（含节点身份与事件监听）、批次限制、设置页交互全流程。
-- **真实 Chromium 端到端测试（`npm run test:e2e`，16 项检查）**：加载未打包扩展 + 本地 OpenAI 兼容 mock 服务 + GitHub README 风格夹具页，覆盖快捷键注册、设置页连接/保存、仅正文/整页翻译、代码与链接保留、DOM 全量还原及事件监听恢复、取消在途请求、401 错误浮层、未配置引导、格式错误自动修复、请求日志核验（模型、JSON mode、无多余 Authorization 头）。
+- **单元 / jsdom 集成测试（49 项）**：设置校验（含 HTTPS 限制）、语言判断、提示词规则、JSON/占位校验、标记嵌套归属、格式降级、重试与取消（含并发批次全部中止与迟到批次拦截）、范围选择、隐藏/跳过规则、任务列表复选框状态同步、块内隐藏节点与 `name` 锚点保留、字面标记文本跳过、行内/块级切分、混合容器 run 包装、DOM 重建与 HTML 注入防护、过期单元拒绝、无损还原（含节点身份与事件监听）及路由复用节点保护、批次限制、设置页交互全流程（含过期测试状态与迟到响应）。
+- **真实 Chromium 端到端测试（`npm run test:e2e`，18 项检查）**：加载未打包扩展 + 本地 OpenAI 兼容 mock 服务 + GitHub README 风格夹具页，覆盖快捷键注册、设置页连接/保存、仅正文/整页翻译、代码与链接保留、DOM 全量还原及事件监听恢复、取消在途请求、401 错误浮层、未配置引导与「打开设置」收起浮层、格式错误自动修复、`pushState` 路由切换保护、请求日志核验（模型、JSON mode、无多余 Authorization 头）。
 - 所有测试不访问真实模型 API，不需要真实 Key。
 
 ## 10. 已知边界与后续方向

@@ -424,6 +424,18 @@ try {
   assert.equal(needConfig.secondary, '稍后再说');
   await page.screenshot({ path: `${shots}/page-error-config.png` });
   pass('missing API key routes user to settings before collecting page content');
+
+  // "打开设置" dismisses the overlay and brings the options page to the front.
+  await clickOverlay(page, 'primary');
+  await waitOverlay(page, (s) => s.hidden === true, 'hidden after open-settings primary');
+  await page.waitForTimeout(250);
+  assert.ok(context.pages().some((tab) => tab.url().includes('/options.html')), 'options page should be open');
+  pass('error overlay "打开设置" dismisses the overlay and opens options');
+
+  // Triggering again and choosing "稍后再说" also dismisses the error card.
+  const unconfiguredAgain = await togglePage(`${BASE}/docs`);
+  assert.equal(unconfiguredAgain.ok, true);
+  await waitOverlay(page, (s) => s.tone === 'error' && s.title === '先配置翻译服务', 'not configured overlay again');
   await clickOverlay(page, 'secondary');
   await waitOverlay(page, (s) => s.hidden === true, 'hidden after not-configured dismiss');
 
@@ -480,8 +492,41 @@ try {
   assert.equal(bodyRestored, true);
   pass('整页 translation restores the entire body DOM exactly (including removed overlay host)');
 
-  // ---------------------------------------------------------------- final cycle with 仅正文
+  // ---------------------------------------------------------------- pushState / SPA reuse protection
+  await setMode('normal');
   await patchStoredSettings({ baseUrl: `${BASE}/v1`, scope: 'main' });
+  const spaToggle = await togglePage(`${BASE}/docs`);
+  assert.equal(spaToggle.ok, true);
+  await waitOverlay(page, (s) => s.tone === 'success' && s.title === '已译为简体中文', 'pre-navigation translation');
+
+  await page.evaluate(() => {
+    // Simulate a client-side router reusing one translated node for new
+    // content, removing another, and changing the URL via pushState.
+    document.querySelector('#intro').textContent = 'Brand new route content that must survive.';
+    document.querySelector('#install').remove();
+    history.pushState({}, '', '/docs/changed');
+  });
+  await waitOverlay(page, (s) => s.hidden === true, 'hidden after pushState navigation', 6000);
+  const spaState = await page.evaluate(() => ({
+    intro: document.querySelector('#intro').textContent,
+    leftovers: document.querySelectorAll('[data-native-read]').length,
+    overlayHost: Boolean(document.querySelector('#native-read-overlay-host')),
+    pathname: location.pathname,
+  }));
+  assert.equal(spaState.intro, 'Brand new route content that must survive.');
+  assert.equal(spaState.leftovers, 0);
+  assert.equal(spaState.overlayHost, false);
+  assert.equal(spaState.pathname, '/docs/changed');
+  pass('pushState navigation resets translation without overwriting reused DOM nodes');
+
+  // Fresh page load for the final cycle with 仅正文.
+  await page.goto(`${BASE}/docs`, { waitUntil: 'load' });
+  await page.waitForSelector('main');
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    window.__originalMain = document.querySelector('main').innerHTML;
+    window.__originalBody = document.body.innerHTML;
+  });
   const finalToggle = await togglePage(`${BASE}/docs`);
   assert.equal(finalToggle.ok, true);
   await waitOverlay(page, (s) => s.tone === 'success' && s.title === '已译为简体中文', 'final translation');

@@ -26,3 +26,24 @@ jobs:
           name: native-read-extension
           path: release/*.zip
           if-no-files-found: error
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-read-e2e-results
+          path: test-results/e2e/result.json
+          if-no-files-found: ignore

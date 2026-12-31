@@ -74,6 +74,11 @@ test('normalizeEndpoint appends /chat/completions exactly once and drops query/h
     () => normalizeEndpoint('nope'),
     (error) => error instanceof TranslationError && error.code === 'INVALID_CONFIG',
   );
+  assert.throws(
+    () => normalizeEndpoint('http://192.168.1.20:8000/v1'),
+    (error) => error instanceof TranslationError && error.code === 'INVALID_CONFIG' && /https/.test(error.message),
+  );
+  assert.equal(normalizeEndpoint('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/v1/chat/completions');
 });
 
 test('parseTranslationResponse tolerates fenced JSON and validates ids and markers', () => {

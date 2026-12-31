@@ -347,6 +347,7 @@ export async function translateSegments({
   sleepImpl,
 }) {
   const settings = normalizeSettings(rawSettings);
+  if (signal?.aborted) throw new TranslationError('CANCELLED', '已取消翻译。');
   assertConfigured(settings);
 
   const safeSegments = validateSegmentsInput(segments);
