@@ -125,6 +125,7 @@ async function overlayState(page) {
     const get = (selector) => root.querySelector(selector);
     const primary = get('[data-role="primary"]');
     const secondary = get('[data-role="secondary"]');
+    const archive = get('[data-role="archive"]');
     const settings = get('[data-role="settings"]');
     const progress = get('[data-role="progress"]');
     return {
@@ -135,6 +136,9 @@ async function overlayState(page) {
       detail: get('.nr-detail').textContent,
       primary: primary.hidden ? null : primary.textContent,
       secondary: secondary.hidden ? null : secondary.textContent,
+      archive: archive && !archive.hidden ? archive.textContent : null,
+      archiveDisplay: archive ? window.getComputedStyle(archive).display : null,
+      archiveDisabled: archive ? archive.disabled : null,
       settings: !settings.hidden,
       settingsDisplay: window.getComputedStyle(settings).display,
       primaryDisplay: window.getComputedStyle(primary).display,
@@ -534,6 +538,43 @@ try {
   await togglePage(`${BASE}/docs`);
   await waitOverlay(page, (s) => s.hidden === true, 'final restore');
   pass('final translation/restore cycle');
+
+  // ---------------------------------------------------------------- archive save
+  await setMode('normal');
+  await patchStoredSettings({ baseUrl: `${BASE}/v1`, scope: 'main' });
+  await page.goto(`${BASE}/docs?archive=1`, { waitUntil: 'load' });
+  await page.waitForSelector('main');
+  const archivedOriginalMain = await page.evaluate(() => document.querySelector('main').innerHTML);
+  const archiveToggle = await togglePage(`${BASE}/docs?archive=1`);
+  assert.equal(archiveToggle.ok, true);
+  const archiveReady = await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已译为简体中文' && s.archive === '保存归档',
+    'translated with archive button',
+  );
+  assert.equal(archiveReady.archive, '保存归档');
+  assert.notEqual(archiveReady.archiveDisplay, 'none');
+  assert.equal(archiveReady.archiveDisabled, false);
+  await clickOverlay(page, 'archive');
+  const archivedOverlay = await waitOverlay(
+    page,
+    (s) => s.archive === '已归档' && s.archiveDisabled === true,
+    'archive saved',
+  );
+  assert.equal(archivedOverlay.archive, '已归档');
+  assert.equal(archivedOverlay.archiveDisabled, true);
+  assert.match(archivedOverlay.detail, /已保存到本地归档/);
+  assert.match(archivedOverlay.detail, /下次打开会自动还原/);
+  const archivedMain = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    return {
+      html: main.innerHTML,
+      translatedNodes: main.querySelectorAll('[data-native-read]').length,
+    };
+  });
+  assert.notEqual(archivedMain.html, archivedOriginalMain);
+  assert.ok(archivedMain.translatedNodes > 0);
+  pass('page translation can be archived from the overlay while keeping translated DOM');
 
   // ---------------------------------------------------------------- request log sanity
   const logLines = (await readFile(requestsLog, 'utf8'))

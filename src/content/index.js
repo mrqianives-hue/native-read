@@ -1,5 +1,6 @@
 import { MSG, LIMITS } from '../shared/protocol.js';
 import { getTargetLanguage } from '../shared/languages.js';
+import { pageKeyFromUrl } from '../shared/archive.js';
 import { collectUnits } from './collect.js';
 import { makeBatches } from './batching.js';
 import { applyUnitTranslation, restoreRecord } from './apply.js';
@@ -163,31 +164,60 @@ export function initContent() {
     });
   }
 
+  async function saveArchive(overlay) {
+    const run = state.run;
+    if (!run || state.phase !== 'translated') return;
+
+    try {
+      const response = await sendRuntimeMessage({
+        type: MSG.ARCHIVE_PUT,
+        pageKey: pageKeyFromUrl(location.href),
+        title: cleanTitle(document.title),
+        targetLanguage: run.language.id,
+        style: run.prefs?.style || '',
+        entries: run.entries,
+      });
+      if (state.run !== run) return;
+      if (response?.ok) {
+        run.archived = true;
+        run.archiveError = '';
+      } else {
+        run.archiveError = response?.error?.message || '扩展后台没有返回结果。';
+      }
+    } catch (error) {
+      if (state.run !== run) return;
+      run.archiveError = error?.message || '扩展后台没有响应。';
+    }
+    renderTranslated(overlay, run);
+  }
+
+  function renderTranslated(overlay, run) {
+    overlay.showTranslated({
+      languageLabel: run.language.label,
+      units: state.records.length,
+      partial: run.failed > 0,
+      failed: run.failed,
+      fromArchive: run.fromArchive,
+      archived: run.archived,
+      missed: run.archiveMissed,
+      archiveError: run.archiveError,
+      onRestore: restoreAndReset,
+      onRetry: () => void retryTranslation(),
+      onSettings: openSettings,
+      onArchive: run.fromArchive ? null : () => void saveArchive(overlay),
+    });
+  }
+
   function finishRun(run, overlay) {
     if (run.failed === 0) {
       state.phase = 'translated';
-      overlay.showTranslated({
-        languageLabel: run.language.label,
-        units: state.records.length,
-        partial: false,
-        onRestore: restoreAndReset,
-        onRetry: () => void retryTranslation(),
-        onSettings: openSettings,
-      });
+      renderTranslated(overlay, run);
       return;
     }
 
     if (state.records.length > 0) {
       state.phase = 'translated';
-      overlay.showTranslated({
-        languageLabel: run.language.label,
-        units: state.records.length,
-        partial: true,
-        failed: run.failed,
-        onRestore: restoreAndReset,
-        onRetry: () => void retryTranslation(),
-        onSettings: openSettings,
-      });
+      renderTranslated(overlay, run);
       return;
     }
 
@@ -233,6 +263,7 @@ export function initContent() {
             try {
               const record = applyUnitTranslation(document, unit, translated.trim(), run.language.htmlLang);
               state.records.push(record);
+              run.entries.push({ source: unit.source, translated: translated.trim() });
               appliedHere += 1;
             } catch (error) {
               localProblem = error?.message || '这一处内容无法替换，已保留原文。';
@@ -275,6 +306,11 @@ export function initContent() {
       prefs: null,
       language: null,
       unitsCount: 0,
+      entries: [],
+      archived: false,
+      archiveError: '',
+      fromArchive: false,
+      archiveMissed: 0,
     };
 
     state.run = run;

@@ -103,6 +103,8 @@ const OVERLAY_CSS = `
 .nr-btn-primary:hover { background: #ffd88f; }
 .nr-btn-ghost { color: rgba(246, 242, 232, .9); background: transparent; border: 1px solid rgba(246, 242, 232, .2); padding: 6px 11px; }
 .nr-btn-ghost:hover { background: rgba(255, 255, 255, .08); border-color: rgba(246, 242, 232, .32); }
+.nr-btn:disabled { opacity: .55; cursor: default; transform: none; }
+.nr-btn-ghost:disabled:hover { background: transparent; border-color: rgba(246, 242, 232, .2); }
 .nr-icon-btn {
   appearance: none;
   flex: none;
@@ -180,6 +182,7 @@ function mountOverlay() {
         <div class="nr-actions" data-role="actions">
           <button type="button" class="nr-btn nr-btn-primary" data-role="primary" hidden></button>
           <button type="button" class="nr-btn nr-btn-ghost" data-role="secondary" hidden></button>
+          <button type="button" class="nr-btn nr-btn-ghost" data-role="archive" hidden></button>
           <span class="nr-spacer"></span>
           <button type="button" class="nr-icon-btn" data-role="settings" aria-label="打开设置" title="打开设置" hidden>${GEAR_ICON}</button>
         </div>
@@ -213,6 +216,7 @@ export function createOverlay() {
   function bind() {
     qs('primary').addEventListener('click', () => handlers.primary?.());
     qs('secondary').addEventListener('click', () => handlers.secondary?.());
+    qs('archive').addEventListener('click', () => handlers.archive?.());
     qs('settings').addEventListener('click', () => handlers.settings?.());
     qs('close').addEventListener('click', () => {
       if (handlers.close) handlers.close();
@@ -225,6 +229,7 @@ export function createOverlay() {
     handlers = {
       primary: config.primary?.onClick || null,
       secondary: config.secondary?.onClick || null,
+      archive: config.archive?.onClick || null,
       settings: config.settings?.onClick || null,
       close: config.close?.onClick || null,
     };
@@ -238,6 +243,7 @@ export function createOverlay() {
     const bar = progress.querySelector('.nr-progress-bar');
     const primary = qs('primary');
     const secondary = qs('secondary');
+    const archive = qs('archive');
     const settings = qs('settings');
     const close = qs('close');
     const actions = qs('actions');
@@ -272,13 +278,15 @@ export function createOverlay() {
 
     setupButton(primary, config.primary);
     setupButton(secondary, config.secondary);
+    setupButton(archive, config.archive);
+    archive.disabled = Boolean(config.archive?.disabled);
     settings.hidden = !config.settings;
     if (config.settings) {
       settings.setAttribute('aria-label', config.settings.label || '打开设置');
       settings.title = config.settings.label || '打开设置';
     }
     close.hidden = !config.close;
-    actions.hidden = primary.hidden && secondary.hidden && settings.hidden;
+    actions.hidden = primary.hidden && secondary.hidden && archive.hidden && settings.hidden;
 
     root.hidden = false;
     if (!visible) {
@@ -311,15 +319,49 @@ export function createOverlay() {
       bar.style.width = `${Math.max(4, Math.round((clampedDone / safeTotal) * 100))}%`;
       detail.textContent = `正在改写页面正文 · ${clampedDone} / ${safeTotal} 组`;
     },
-    showTranslated({ languageLabel, units, partial = false, failed = 0, onRestore, onRetry, onSettings }) {
-      show({
-        tone: partial ? 'warn' : 'success',
-        title: partial ? `大部分已译为${languageLabel}` : `已译为${languageLabel}`,
-        detail: partial
+    showTranslated({
+      languageLabel,
+      units,
+      partial = false,
+      failed = 0,
+      fromArchive = false,
+      archived = false,
+      missed = 0,
+      archiveError = '',
+      onRestore,
+      onRetry,
+      onSettings,
+      onArchive,
+    }) {
+      let title;
+      let detail;
+      if (fromArchive) {
+        title = missed > 0 ? '已从本地归档还原大部分' : '已从本地归档还原';
+        detail = missed > 0
+          ? `已还原 ${units} 处正文；还有 ${missed} 处页面内容与归档不一致，已保留原文。`
+          : `已还原 ${units} 处正文，没有调用翻译服务。`;
+      } else {
+        title = partial ? `大部分已译为${languageLabel}` : `已译为${languageLabel}`;
+        detail = partial
           ? `已改写 ${units} 处；还有 ${failed} 组没有成功，失败的部分保留原文。`
-          : `已改写 ${units} 处正文，代码、链接和排版保持原样。`,
+          : `已改写 ${units} 处正文，代码、链接和排版保持原样。`;
+        if (archived) detail += '已保存到本地归档，下次打开会自动还原。';
+        if (archiveError) detail += `归档保存失败：${archiveError}`;
+      }
+
+      let archive = null;
+      if (!fromArchive) {
+        if (archived) archive = { label: '已归档', disabled: true };
+        else if (onArchive) archive = { label: '保存归档', onClick: onArchive };
+      }
+
+      show({
+        tone: fromArchive ? (missed > 0 ? 'warn' : 'success') : (partial ? 'warn' : 'success'),
+        title,
+        detail,
         primary: { label: '还原原文', onClick: onRestore },
-        secondary: partial ? { label: '重试', onClick: onRetry } : null,
+        secondary: fromArchive ? { label: '重新翻译', onClick: onRetry } : (partial ? { label: '重试', onClick: onRetry } : null),
+        archive,
         settings: onSettings ? { label: '打开设置', onClick: onSettings } : null,
       });
     },
