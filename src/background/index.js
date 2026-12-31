@@ -12,6 +12,8 @@ import {
   translateSegments,
 } from './provider.js';
 import { createRunRegistry } from './runs.js';
+import { handleArchiveMessage } from './archive-service.js';
+import { archiveStore } from './archive-store.js';
 
 const runs = createRunRegistry();
 
@@ -83,6 +85,12 @@ async function handleTestConnection(message) {
 async function handleMessage(message) {
   // sender is intentionally unused; batches are keyed by runId so options and
   // content-script callers share the same cancellation path.
+  const archiveResponse = await handleArchiveMessage(message, {
+    store: archiveStore,
+    loadSettings,
+  });
+  if (archiveResponse) return archiveResponse;
+
   switch (message.type) {
     case MSG.GET_PREFS: {
       const settings = await loadSettings();
