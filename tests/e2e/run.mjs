@@ -576,6 +576,90 @@ try {
   assert.ok(archivedMain.translatedNodes > 0);
   pass('page translation can be archived from the overlay while keeping translated DOM');
 
+  // ---------------------------------------------------------------- archive auto-restore
+  const archivedTranslatedMain = await page.evaluate(() => document.querySelector('main').innerHTML);
+  const beforeAuto = await (await fetch(`${BASE}/__stats`)).json();
+  const before = beforeAuto.requestCount;
+
+  await page.reload({ waitUntil: 'load' });
+  const autoOverlay = await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已从本地归档还原',
+    'auto restored from archive',
+  );
+  assert.equal(autoOverlay.primary, '还原原文');
+  assert.equal(autoOverlay.secondary, '重新翻译');
+  assert.equal(autoOverlay.archive, null);
+  const autoRestored = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    return {
+      html: main.innerHTML,
+      translatedNodes: main.querySelectorAll('[data-native-read]').length,
+      introLang: main.querySelector('#intro').getAttribute('lang'),
+      inlineCode: main.querySelector('#install code').textContent,
+      linkHrefs: Array.from(main.querySelectorAll('#install a')).map((a) => a.getAttribute('href')),
+      linkTexts: Array.from(main.querySelectorAll('#install a')).map((a) => a.textContent),
+      h2Anchors: main.querySelectorAll('h2 a.anchor').length,
+      pre: main.querySelector('pre code').textContent,
+      title: document.title,
+    };
+  });
+  assert.equal(autoRestored.html, archivedTranslatedMain);
+  assert.ok(autoRestored.translatedNodes > 0);
+  assert.equal(autoRestored.translatedNodes, archivedMain.translatedNodes);
+  assert.equal(autoRestored.introLang, 'zh-CN');
+  assert.equal(autoRestored.inlineCode, 'npm install widget-kit');
+  assert.deepEqual(autoRestored.linkHrefs, ['/docs/api', '/docs/quickstart']);
+  assert.deepEqual(autoRestored.linkTexts, ['API 参考文档', '快速入门指南']);
+  assert.equal(autoRestored.h2Anchors, 2);
+  assert.match(autoRestored.pre, /import \{ createCli \} from 'widget-kit';/);
+  assert.equal(autoRestored.title, 'acme/widget-kit: A tiny toolkit for building reliable CLIs');
+  const afterAutoStats = await (await fetch(`${BASE}/__stats`)).json();
+  assert.equal(afterAutoStats.requestCount, before);
+  pass('reloading an archived page restores translations automatically without model requests');
+
+  const restoreArchived = await togglePage(`${BASE}/docs?archive=1`);
+  assert.equal(restoreArchived.ok, true);
+  await waitOverlay(page, (s) => s.hidden === true, 'hidden after archive restore');
+  const restoredFromArchive = await page.evaluate(() => document.querySelector('main').innerHTML);
+  assert.equal(restoredFromArchive, archivedOriginalMain);
+  pass('toggle restores the original DOM from an archive-restored page');
+
+  await page.reload({ waitUntil: 'load' });
+  await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已从本地归档还原',
+    'auto restored before retranslation',
+  );
+  await clickOverlay(page, 'secondary');
+  const retranslated = await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已译为简体中文' && s.archive === '保存归档',
+    'retranslated after archive restore',
+  );
+  assert.equal(retranslated.archive, '保存归档');
+  assert.equal(retranslated.archiveDisabled, false);
+  const afterRetranslateStats = await (await fetch(`${BASE}/__stats`)).json();
+  assert.ok(afterRetranslateStats.requestCount > before);
+  await clickOverlay(page, 'archive');
+  const rearchived = await waitOverlay(
+    page,
+    (s) => s.archive === '已归档' && s.archiveDisabled === true,
+    'archive overwritten after retranslation',
+  );
+  assert.equal(rearchived.archive, '已归档');
+  await page.reload({ waitUntil: 'load' });
+  await waitOverlay(
+    page,
+    (s) => s.tone === 'success' && s.title === '已从本地归档还原',
+    'auto restored after archive overwrite',
+  );
+  const overwrittenNodes = await page.evaluate(
+    () => document.querySelectorAll('main [data-native-read]').length,
+  );
+  assert.equal(overwrittenNodes, autoRestored.translatedNodes);
+  pass('re-translation overwrites the archive and reloading still applies unique entries');
+
   // ---------------------------------------------------------------- request log sanity
   const logLines = (await readFile(requestsLog, 'utf8'))
     .trim()

@@ -4,6 +4,7 @@ import { pageKeyFromUrl } from '../shared/archive.js';
 import { collectUnits } from './collect.js';
 import { makeBatches } from './batching.js';
 import { applyUnitTranslation, restoreRecord } from './apply.js';
+import { applyArchiveTranslations } from './archive.js';
 import { createOverlay } from './overlay.js';
 import { cleanTitle } from './dom-utils.js';
 
@@ -76,6 +77,7 @@ export function initContent() {
 
   let navigationTimer = null;
   let lastPageKey = pageKey();
+  let autoApplySeq = 0;
 
   function stopNavigationWatch() {
     if (navigationTimer !== null) {
@@ -294,6 +296,7 @@ export function initContent() {
   }
 
   async function startTranslation() {
+    autoApplySeq += 1;
     const overlay = getOverlay();
     const run = {
       id: makeRunId(),
@@ -389,6 +392,63 @@ export function initContent() {
     }
   }
 
+  async function autoApplyArchive() {
+    if (state.phase !== 'idle') return false;
+    const key = pageKeyFromUrl(location.href);
+    if (!key) return false;
+    const seq = ++autoApplySeq;
+
+    let response;
+    try {
+      response = await sendRuntimeMessage({ type: MSG.ARCHIVE_GET, pageKey: key });
+    } catch (error) {
+      console.warn('[NativeRead] 读取本地归档失败：', error);
+      return false;
+    }
+    if (seq !== autoApplySeq || state.phase !== 'idle') return false;
+    if (!response?.ok || !response.archive || !response.prefs) return false;
+
+    const { prefs, archive } = response;
+    const language = getTargetLanguage(prefs.targetLanguage);
+    const { units } = collectUnits(document, {
+      scope: prefs.scope,
+      targetLanguage: prefs.targetLanguage,
+    });
+    if (units.length === 0) return false;
+
+    const { records, appliedEntries, applied, missed } = applyArchiveTranslations(
+      document,
+      units,
+      archive,
+      language.htmlLang,
+    );
+    if (applied === 0) return false;
+
+    const run = {
+      id: makeRunId(),
+      cancelled: false,
+      finished: true,
+      completed: 0,
+      total: 0,
+      failed: 0,
+      firstError: null,
+      prefs,
+      language,
+      unitsCount: units.length,
+      entries: appliedEntries,
+      fromArchive: true,
+      archived: true,
+      archiveMissed: missed,
+      archiveError: '',
+    };
+    state.records = records;
+    state.run = run;
+    state.phase = 'translated';
+    ensureNavigationWatch();
+    renderTranslated(getOverlay(), run);
+    return true;
+  }
+
   async function retryTranslation() {
     if (state.phase === 'starting' || state.phase === 'translating') return;
     cancelActiveRun();
@@ -429,16 +489,14 @@ export function initContent() {
     const nextKey = pageKey();
     if (nextKey === lastPageKey) return;
     lastPageKey = nextKey;
-    if (state.phase === 'idle' && state.records.length === 0) {
-      stopNavigationWatch();
-      return;
-    }
+    autoApplySeq += 1;
     cancelActiveRun();
     stopNavigationWatch();
     state.phase = 'idle';
     state.run = null;
     restoreRecords();
     state.overlay?.hide();
+    void autoApplyArchive();
   }
 
   window.addEventListener('popstate', handleNavigationEvent);
@@ -454,6 +512,12 @@ export function initContent() {
       .catch((error) => sendResponse({ ok: false, error: normalizeError(error).message }));
     return true;
   });
+
+  if (document.readyState === 'complete') {
+    void autoApplyArchive();
+  } else {
+    window.addEventListener('load', () => void autoApplyArchive(), { once: true });
+  }
 }
 
 if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && !globalThis[LOADED_FLAG]) {
