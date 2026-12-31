@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>母语阅读 · 设置</title>
+    <link rel="icon" type="image/png" href="icons/icon32.png" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-mark" src="icons/icon128.png" width="46" height="46" alt="" />
+          <div>
+            <div class="brand-line">
+              <h1>母语阅读</h1>
+              <span class="brand-latin">NativeRead</span>
+            </div>
+            <p class="brand-tagline">把技术文档改写成一遍就能读懂的母语。</p>
+          </div>
+        </div>
+        <span class="version" id="version">v0.1.0</span>
+      </header>
+
+      <main class="layout">
+        <form id="settings-form" class="stack" novalidate>
+          <section class="card">
+            <div class="card-head">
+              <span class="step">01</span>
+              <div>
+                <h2>翻译服务</h2>
+                <p>用你自己的模型 API。密钥只保存在这台电脑的浏览器里，不会上传到别处。</p>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <span class="label">服务商</span>
+                <span class="label-note" id="provider-hint"></span>
+              </div>
+              <div class="provider-grid" id="provider-grid" role="radiogroup" aria-label="服务商"></div>
+              <p class="field-error" data-error-for="provider"></p>
+            </div>
+
+            <div class="two-col">
+              <div class="field">
+                <label class="label" for="baseUrl">API 地址（Base URL）</label>
+                <input
+                  id="baseUrl"
+                  name="baseUrl"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="https://api.deepseek.com/v1"
+                />
+                <p class="field-hint">会自动补上 <code>/chat/completions</code>。</p>
+                <p class="field-error" data-error-for="baseUrl"></p>
+              </div>
+              <div class="field">
+                <label class="label" for="model">模型名称</label>
+                <input
+                  id="model"
+                  name="model"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="deepseek-chat"
+                />
+                <p class="field-hint">填写服务商控制台里的模型 ID。</p>
+                <p class="field-error" data-error-for="model"></p>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label class="label" for="apiKey">API Key</label>
+                <a class="text-link" id="key-link" href="#" target="_blank" rel="noreferrer">获取 API Key ↗</a>
+              </div>
+              <div class="key-wrap">
+                <input
+                  id="apiKey"
+                  name="apiKey"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-..."
+                />
+                <button type="button" class="key-toggle" id="toggle-key" aria-label="显示 API Key">显示</button>
+              </div>
+              <p class="field-hint">只保存在 <code>chrome.storage.local</code>；请求由扩展后台直接发给上面的服务地址。</p>
+              <p class="field-error" data-error-for="apiKey"></p>
+            </div>
+
+            <div class="test-row">
+              <button type="button" class="btn btn-quiet" id="test-button">
+                <span class="btn-label">测试连接</span>
+              </button>
+              <p class="test-status" id="test-status" role="status" aria-live="polite">
+                用当前填写的配置发一条很短的真实翻译请求。
+              </p>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <span class="step">02</span>
+              <div>
+                <h2>译本偏好</h2>
+                <p>默认按“初中生也能一遍读懂”的标准改写，不逐词硬翻。</p>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="label" for="targetLanguage">译成哪种语言</label>
+              <div class="select-wrap">
+                <select id="targetLanguage" name="targetLanguage"></select>
+              </div>
+            </div>
+
+            <fieldset class="field">
+              <legend class="label">改写风格</legend>
+              <div class="option-grid" id="style-grid"></div>
+            </fieldset>
+
+            <fieldset class="field">
+              <legend class="label">翻译范围</legend>
+              <div class="option-grid" id="scope-grid"></div>
+            </fieldset>
+          </section>
+
+          <p class="form-error" id="form-error" role="alert" hidden></p>
+
+          <div class="savebar">
+            <p class="save-state" id="save-state" role="status" aria-live="polite">设置已保存</p>
+            <button type="submit" class="btn btn-primary" id="save-button">保存设置</button>
+          </div>
+        </form>
+
+        <aside class="side">
+          <section class="card preview-card">
+            <p class="eyebrow">直译，不如重写</p>
+            <div class="source-block">
+              <span class="block-tag">原文</span>
+              <p>
+                This guide walks you through setting up a local development environment. Before you begin, make sure
+                you have Node.js 20 or later installed.
+              </p>
+            </div>
+            <div class="compare compare-bad">
+              <span class="compare-tag">硬翻</span>
+              <p>本指南引导您完成设置本地开发环境。在您开始之前，确保您已经安装了 Node.js 20 或更高版本。</p>
+            </div>
+            <div class="compare compare-good">
+              <span class="compare-tag">母语阅读</span>
+              <p>这份指南会带你一步步搭好本地开发环境。开始之前，请先确认电脑上装了 Node.js 20 或更高版本。</p>
+            </div>
+          </section>
+
+          <section class="card how-card">
+            <h2>怎么用</h2>
+            <ol class="steps">
+              <li>
+                <span class="step-num">1</span>
+                <p>在左边填好服务商和 API Key，测试连接后保存。</p>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <p>打开任意英文技术文档或 GitHub 仓库页面。</p>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <p>
+                  点击工具栏的「母语阅读」图标，或按
+                  <span class="shortcut"><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd></span>。
+                </p>
+              </li>
+              <li>
+                <span class="step-num">4</span>
+                <p>页面正文原地替换；再点一次图标，或点右下角的「还原原文」，就能恢复。</p>
+              </li>
+            </ol>
+            <div class="note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3.5 5 6.2v5.4c0 4.2 2.8 7.4 7 8.9 4.2-1.5 7-4.7 7-8.9V6.2L12 3.5Z" />
+                <path d="m9 12 2.1 2.1L15.2 10" />
+              </svg>
+              <p>
+                <strong>只发正文，不发整页。</strong>模型只会收到需要改写的内容块和页面标题；代码、命令、图片和链接地址不会被发送。
+              </p>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="footer">
+        <span>母语阅读 NativeRead</span>
+        <span>你的 API Key 只存在本机浏览器里。</span>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="options.js"></script>
+  </body>
+</html>
