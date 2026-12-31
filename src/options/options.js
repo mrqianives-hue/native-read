@@ -1,5 +1,5 @@
 import { MSG } from '../shared/protocol.js';
-import { TARGET_LANGUAGES } from '../shared/languages.js';
+import { TARGET_LANGUAGES, getTargetLanguage } from '../shared/languages.js';
 import {
   DEFAULT_SETTINGS,
   PROVIDER_PRESETS,
@@ -52,6 +52,8 @@ const els = {
   toast: document.getElementById('toast'),
   version: document.getElementById('version'),
   formError: document.getElementById('form-error'),
+  archiveList: document.getElementById('archive-list'),
+  archiveEmpty: document.getElementById('archive-empty'),
 };
 
 let currentProvider = DEFAULT_SETTINGS.provider;
@@ -333,12 +335,82 @@ function bindEvents() {
   });
 }
 
+function archiveHref(url) {
+  if (typeof url !== 'string') return '';
+  return url.startsWith('http://') || url.startsWith('https://') ? url : '';
+}
+
+function renderArchiveItem(summary) {
+  const item = create('li', 'archive-item');
+  const main = create('div', 'archive-main');
+  const title = create('span', 'archive-title', summary.title || summary.url || '未命名页面');
+  const url = create('span', 'archive-url', summary.url || '');
+  const language = getTargetLanguage(summary.targetLanguage);
+  const savedAt = Number.isFinite(summary.savedAt) ? new Date(summary.savedAt).toLocaleString('zh-CN') : '';
+  const count = Number.isFinite(summary.entryCount) ? summary.entryCount : 0;
+  const meta = create('span', 'archive-meta', [language.label, savedAt, `${count} 处`].filter(Boolean).join(' · '));
+  main.append(title, url, meta);
+
+  const actions = create('div', 'archive-actions');
+  const open = create('a', 'btn btn-quiet archive-open', '打开');
+  open.target = '_blank';
+  open.rel = 'noreferrer';
+  const href = archiveHref(summary.url);
+  if (href) open.href = href;
+  else open.setAttribute('aria-disabled', 'true');
+
+  const remove = create('button', 'btn btn-quiet archive-delete', '删除');
+  remove.type = 'button';
+  remove.addEventListener('click', () => void handleDeleteArchive(summary));
+  actions.append(open, remove);
+  item.append(main, actions);
+  return item;
+}
+
+function renderArchives(archives) {
+  if (!els.archiveList || !els.archiveEmpty) return;
+  const list = Array.isArray(archives) ? archives : [];
+  const items = list
+    .filter((summary) => summary && typeof summary === 'object')
+    .map((summary) => renderArchiveItem(summary));
+  els.archiveList.replaceChildren(...items);
+  els.archiveEmpty.hidden = items.length > 0;
+}
+
+async function loadArchives() {
+  if (!els.archiveList || !els.archiveEmpty) return;
+  try {
+    const response = await sendRuntimeMessage({ type: MSG.ARCHIVE_LIST });
+    renderArchives(response?.archives);
+  } catch {
+    renderArchives([]);
+  }
+}
+
+async function handleDeleteArchive(summary) {
+  const id = typeof summary?.id === 'string' ? summary.id : '';
+  if (!id) return;
+  if (!window.confirm('删除这条本地归档？')) return;
+  try {
+    const response = await sendRuntimeMessage({ type: MSG.ARCHIVE_DELETE, id });
+    if (!response?.ok) {
+      showToast(response?.error?.message || '删除归档失败，请稍后重试');
+      return;
+    }
+    await loadArchives();
+    showToast('归档已删除');
+  } catch (error) {
+    showToast(`删除归档失败：${error?.message || '请稍后重试'}`);
+  }
+}
+
 async function init() {
   renderProviders();
   renderChoiceCards(els.styleGrid, 'style', STYLE_OPTIONS);
   renderChoiceCards(els.scopeGrid, 'scope', SCOPE_OPTIONS);
   renderLanguages();
   bindEvents();
+  void loadArchives();
 
   try {
     els.version.textContent = `v${chrome.runtime.getManifest().version}`;

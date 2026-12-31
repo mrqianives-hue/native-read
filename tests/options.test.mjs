@@ -12,6 +12,158 @@ async function waitFor(check, label, timeout = 1500) {
   throw new Error(`Timed out waiting for: ${label}`);
 }
 
+async function loadOptionsDom(chromeMock, { confirm = () => true } = {}) {
+  const html = await readFile(new URL('../public/options.html', import.meta.url), 'utf8');
+  const dom = new JSDOM(html, {
+    url: 'chrome-extension://native-read-test/options.html',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  window.chrome = chromeMock;
+  window.confirm = confirm;
+
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    chrome: globalThis.chrome,
+    Event: globalThis.Event,
+    MouseEvent: globalThis.MouseEvent,
+  };
+  globalThis.window = window;
+  globalThis.document = window.document;
+  globalThis.chrome = window.chrome;
+  globalThis.Event = window.Event;
+  globalThis.MouseEvent = window.MouseEvent;
+
+  const restore = () => {
+    globalThis.window = previous.window;
+    globalThis.document = previous.document;
+    globalThis.chrome = previous.chrome;
+    globalThis.Event = previous.Event;
+    globalThis.MouseEvent = previous.MouseEvent;
+    dom.window.close();
+  };
+
+  return { dom, window, doc: window.document, restore };
+}
+
+test('options page lists archives safely and deletes them after confirmation', async () => {
+  const archive = {
+    id: 'https://example.com/docs\u0000zh-CN',
+    title: '<img src=x onerror="window.__xss=1">',
+    url: 'https://example.com/docs',
+    targetLanguage: 'zh-CN',
+    style: 'accessible',
+    savedAt: 1700000000000,
+    entryCount: 19,
+  };
+  let archives = [archive];
+  const sent = [];
+  const deletedIds = [];
+  const chromeMock = {
+    runtime: {
+      getManifest: () => ({ version: '0.1.0' }),
+      sendMessage: (message, callback) => {
+        sent.push(message);
+        queueMicrotask(() => {
+          if (message.type === 'NR_TEST_CONNECTION') {
+            callback({ ok: true, sample: '连接成功', latencyMs: 10 });
+          } else if (message.type === 'NR_ARCHIVE_LIST') {
+            callback({ ok: true, archives: archives.map((item) => ({ ...item })) });
+          } else if (message.type === 'NR_ARCHIVE_DELETE') {
+            deletedIds.push(message.id);
+            archives = archives.filter((item) => item.id !== message.id);
+            callback({ ok: true });
+          } else {
+            callback({ ok: true });
+          }
+        });
+      },
+    },
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+      },
+    },
+  };
+
+  const { doc, restore } = await loadOptionsDom(chromeMock);
+  try {
+    await import(`../src/options/options.js?archiveTest=${Date.now()}`);
+
+    await waitFor(() => doc.querySelectorAll('#archive-list li').length === 1, 'archive item rendered');
+    const item = doc.querySelector('#archive-list li');
+    assert.ok(item);
+    assert.equal(item.querySelectorAll('img').length, 0);
+    assert.match(item.textContent, /<img src=x onerror="window\.__xss=1">/);
+    assert.match(item.textContent, /简体中文/);
+    assert.match(item.textContent, /19 处/);
+    assert.equal(doc.getElementById('archive-empty').hidden, true);
+    assert.equal(item.querySelector('a').getAttribute('href'), 'https://example.com/docs');
+    assert.equal(item.querySelector('a').getAttribute('target'), '_blank');
+    assert.equal(item.querySelector('a').getAttribute('rel'), 'noreferrer');
+
+    item.querySelector('button').click();
+    await waitFor(() => deletedIds.length === 1, 'archive delete sent');
+    assert.deepEqual(
+      sent.find((message) => message.type === 'NR_ARCHIVE_DELETE'),
+      { type: 'NR_ARCHIVE_DELETE', id: archive.id },
+    );
+    await waitFor(() => doc.querySelectorAll('#archive-list li').length === 0, 'archive list emptied');
+    assert.equal(doc.getElementById('archive-empty').hidden, false);
+    assert.match(doc.getElementById('archive-empty').textContent, /还没有/);
+    assert.match(doc.getElementById('toast').textContent, /归档已删除/);
+  } finally {
+    restore();
+  }
+});
+
+test('options page does not render clickable links for non-http archive URLs', async () => {
+  const archive = {
+    id: 'javascript:alert(1)\u0000zh-CN',
+    title: '',
+    url: 'javascript:alert(1)',
+    targetLanguage: 'zh-CN',
+    style: 'accessible',
+    savedAt: 1700000000000,
+    entryCount: 3,
+  };
+  const chromeMock = {
+    runtime: {
+      getManifest: () => ({ version: '0.1.0' }),
+      sendMessage: (message, callback) => {
+        queueMicrotask(() => {
+          if (message.type === 'NR_ARCHIVE_LIST') callback({ ok: true, archives: [archive] });
+          else if (message.type === 'NR_TEST_CONNECTION') callback({ ok: true, sample: '连接成功', latencyMs: 10 });
+          else callback({ ok: true });
+        });
+      },
+    },
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+      },
+    },
+  };
+
+  const { doc, restore } = await loadOptionsDom(chromeMock);
+  try {
+    await import(`../src/options/options.js?archiveUnsafeTest=${Date.now()}`);
+
+    await waitFor(() => doc.querySelectorAll('#archive-list li').length === 1, 'unsafe archive item rendered');
+    const item = doc.querySelector('#archive-list li');
+    assert.ok(item);
+    assert.equal(item.querySelector('a[href]'), null);
+    assert.doesNotMatch(item.innerHTML, /href="javascript/i);
+    assert.match(item.textContent, /javascript:alert\(1\)/);
+  } finally {
+    restore();
+  }
+});
+
 test('options page renders settings, handles provider switching, validation, save and connection test', async () => {
   const html = await readFile(new URL('../public/options.html', import.meta.url), 'utf8');
   const dom = new JSDOM(html, {

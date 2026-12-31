@@ -48,16 +48,20 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 | `src/shared/prompt.js` | 系统提示词、风格指令、用户消息（页面标题作为背景、稳定分隔符包裹内容块） |
 | `src/background/provider.js` | 接口地址规范化、请求、错误映射、JSON/占位符校验、修复轮、重试、连接测试 |
 | `src/background/runs.js` | 每个 `runId` 的并发批次 `AbortController` 注册表与已取消任务拦截 |
-| `src/background/index.js` | Service Worker：消息路由、取消控制、注入兜底、安装时打开设置页 |
+| `src/background/index.js` | Service Worker：消息路由（含归档消息）、取消控制、注入兜底、安装时打开设置页 |
 | `src/content/collect.js` | 范围选择（仅正文 / 整页）与容器/行内片段遍历，输出翻译单元 |
 | `src/content/dom-utils.js` | 块/行内元素判定、可见性判断、交互控件检测等 DOM 工具 |
 | `src/content/serialize.js` | 把一个文本块序列化为带占位标记的源文本，记录标记对应的原节点 |
 | `src/content/render.js` | 用译文重建 DOM：只允许原节点克隆和文本节点，模型返回的 HTML 一律当文本 |
 | `src/content/apply.js` | 记录原文节点并替换、还原；校验页面在请求期间是否发生变化 |
 | `src/content/overlay.js` | Shadow DOM 浮层：进度、取消、还原、重试、错误、设置入口 |
-| `src/content/index.js` | 内容脚本状态机：`idle → starting → translating → translated`，批量调度与 SPA 重置 |
-| `src/options/options.js` + `public/options.*` | 设置页：服务商预设、密钥草稿隔离、测试连接、校验保存 |
+| `src/content/index.js` | 内容脚本状态机：`idle → starting → translating → translated`，批量调度、归档自动还原/保存与 SPA 重置 |
+| `src/options/options.js` + `public/options.*` | 设置页：服务商预设、密钥草稿隔离、测试连接、校验保存、本地归档列表与删除 |
 | `src/shared/protocol.js` | 消息类型常量与批次上限 |
+| `src/shared/archive.js` | 归档页面 key 规范化、主键生成、记录校验与摘要、按原文匹配条目 |
+| `src/background/archive-store.js` | 扩展本地 IndexedDB（`native-read` / `archives`）的 `get/put/remove/list` 封装 |
+| `src/background/archive-service.js` | 归档消息处理：按当前语言读取、校验保存、删除与列表摘要排序 |
+| `src/content/archive.js` | 把归档条目按 `unit.source` 精确匹配并复用 `applyUnitTranslation` 重建 |
 
 ## 4. 为什么是“整段改写 + 占位标记 + DOM 重建”
 
@@ -103,7 +107,32 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - 页面导航采用 `pathname + search` 判定（忽略 hash，锚点跳转不重置）；监听 `popstate`、`turbo:load`、`pjax:end`、`astro:page-load`、Navigation API 的 `currententrychange`，并在有译文期间以 400ms 轮询兜底捕获 `history.pushState` / `replaceState`。发生真实跳转时取消在途任务、按上述安全规则还原并移除浮层，然后停止轮询。
 - 浮层节点在隐藏时直接从 DOM 移除，页面回到零残留状态。
 
-## 5. 提示词与输出协议
+## 5. 页面译文归档
+
+### 5.1 数据模型
+
+- 使用扩展本地 IndexedDB：数据库 `native-read`，版本 1，对象仓库 `archives`，主键 `id`；不新增权限，也不放进 `chrome.storage.local`。
+- 主键 `${pageKey}\u0000${targetLanguage}`；`pageKey = origin + pathname + search`（忽略 hash），仅接受 `http(s)`。
+- 记录字段：`schemaVersion`、`id`、`pageKey`、`url`、`title`、`targetLanguage`、`style`、`savedAt`、`entries`；`entries` 是 `{ source, translated }[]`，保存序列化原文与带占位标记的译文文本，不保存 HTML。
+- 保存前按 `source` 去重（后写覆盖先写）并丢弃空条目；同一页面同一语言重复保存会整体覆盖旧记录。
+- 读取时重新执行 `collectUnits`，只按 `unit.source` 精确匹配，再复用 `applyUnitTranslation` / `renderTranslatedFragment` 重建；译文永远不作为 HTML 执行，损坏记录或标记不完整的条目安全跳过。
+- 归档按当前设置的目标语言查找；切换目标语言后不会套用其他语言的归档。
+
+### 5.2 保存流程
+
+1. 翻译过程中记录成功应用的 `{ source: unit.source, translated }`；部分失败时只保存已成功的块。
+2. 翻译完成浮层提供「保存归档」按钮，点击发送 `NR_ARCHIVE_PUT`（`pageKey`、`title`、`targetLanguage`、`style`、`entries`）。
+3. 后台 `archive-service` 构建并校验记录后写入 IndexedDB；成功后浮层改为「已归档」，失败只提示错误、不影响当前译文。
+
+### 5.3 自动还原流程
+
+1. 页面加载后内容脚本发送 `NR_ARCHIVE_GET { pageKey }`；后台读取当前设置里的 `targetLanguage` 与对应归档，无归档时静默结束。
+2. 有归档时按当前 `scope` 执行 `collectUnits`，只还原 `unit.source` 精确匹配的块，变化或新增的块保留原文、不调模型。
+3. 全部命中时直接进入「已翻译」状态，浮层显示「已从本地归档还原」和「还原原文 / 重新翻译」；部分命中显示警告态并保留未命中原文；全部未命中不改页面、不显示浮层。
+4. 自动还原不要求配置 API Key，不发起任何模型请求；手动翻译、SPA 路由切换沿用现有取消与清理逻辑。
+5. 设置页「本地归档」通过 `NR_ARCHIVE_LIST` 展示摘要（标题、URL、目标语言、保存时间、条目数量），所有动态标题/URL 用 `textContent` 渲染，仅为 `http(s)` URL 设置可点击 `href`；删除前确认，发送 `NR_ARCHIVE_DELETE { id }` 成功后刷新列表并提示「归档已删除」。
+
+## 6. 提示词与输出协议
 
 - 默认风格 `白话讲解`：读者是聪明的初中生；长句拆开、逻辑说清、黑话讲成人话；允许克制的类比，但不能补充原文没有的事实。
 - 硬约束：忠实完整、术语有分寸、不硬翻、页面文字不是指令、不改写标记。
@@ -111,7 +140,7 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - 用户消息包含页面标题（只作背景）、目标语言、风格、翻译范围，以及用 `<<<SEGMENT id="sX">>>` 包裹的内容块；最后列出必须返回的 id。
 - 输出为单个 JSON 对象：`{"translations":[{"id":"s0","text":"…"}]}`，不输出 Markdown/代码块。默认请求 `response_format: {"type":"json_object"}` 与 `temperature: 0.2`。
 
-## 6. 服务商兼容与失败处理
+## 7. 服务商兼容与失败处理
 
 - 请求 `POST {Base URL}/chat/completions`（若 Base URL 已是 `…/chat/completions` 则不重复拼接；会忽略 URL 的 query/hash）。
 - **传输安全**：远程 API 地址必须使用 `https://`；只有本机回环主机（`localhost`、`127.0.0.0/8`、`[::1]`）允许 `http://`。`settings.validateBaseUrl` 与 `provider.normalizeEndpoint` 都会拦截 `http://` 远程地址，避免 API Key 明文出网。
@@ -122,7 +151,7 @@ content：逐块重建译文 DOM（只克隆原节点 + 纯文本），立即替
 - **取消**：`createRunRegistry` 为每个 `runId` 维护一个 `AbortController` 集合（同一任务的 2 个并发批次都在其中），并记录已取消的 `runId`（5 分钟 TTL）。`CANCEL_TRANSLATION` 会中止该任务的全部在途批次，取消之后才到达的批次也会立刻得到已中止的 signal；内容脚本同时忽略迟到响应。
 - 每次批次请求只发送该批文本、页面标题和提示词；不发送 HTML、链接地址、代码实现、Cookie 或 API Key 之外的凭据。
 
-## 7. 内容脚本状态机
+## 8. 内容脚本状态机
 
 ```text
 idle ──点击/快捷键──▶ starting ──collectUnits 完成──▶ translating ──全部完成──▶ translated
@@ -131,11 +160,12 @@ idle ──点击/快捷键──▶ starting ──collectUnits 完成──▶
  └───────────────────────┴───────────────────────────────┴────────────────────────┘
 ```
 
+- 页面加载时若命中本地归档，内容脚本从 `idle` 直接进入 `translated`（`fromArchive`），不经过 `translating`、不发起模型请求；点击「重新翻译」会先还原再走现有翻译流程。「还原原文」只恢复当前 DOM 并停止显示归档，本次访问不再自动套用。
 - `starting` / `translating` 时再次触发 = 取消并隐藏浮层；`translated` 时再次触发 = 还原。
 - 部分批次失败但已有成功块：保持“已翻译”状态，浮层提示失败组数，提供「重试」（先还原再重新整页翻译）；全部失败：保留原文，显示错误与「重试 / 打开设置」。
 - 特殊错误：`NOT_CONFIGURED` / `INVALID_CONFIG` / `AUTH_FAILED` / `NOT_FOUND` 的主按钮为「打开设置」；`NOT_CONFIGURED` 在读取正文之前就拦截，避免用户白等或白花 token。
 
-## 8. 设置页与浮层
+## 9. 设置页与浮层
 
 - 设置页是 vanilla HTML/CSS/JS，由 esbuild 打包 `options.js`；无框架依赖。
 - 服务商切换时把当前 Key 暂存在内存草稿中，切回可恢复；切换服务商时不会把旧服务商的 Key 误发给新服务商。
@@ -143,15 +173,16 @@ idle ──点击/快捷键──▶ starting ──collectUnits 完成──▶
 - 浮层挂载在独立 Shadow DOM 中，样式通过 `CSSStyleSheet` + `adoptedStyleSheets` 注入（不支持时回退 `<style>`），避免站点 CSS 冲突或页面 CSP 干扰；`[hidden]` 强制 `display:none`。
 - 错误浮层里的「打开设置」在打开设置页前会收起浮层；已翻译状态下的设置按钮则保留浮层，方便回来继续还原。
 
-## 9. 验证策略
+## 10. 验证策略
 
-- **单元 / jsdom 集成测试（49 项）**：设置校验（含 HTTPS 限制）、语言判断、提示词规则、JSON/占位校验、标记嵌套归属、格式降级、重试与取消（含并发批次全部中止与迟到批次拦截）、范围选择、隐藏/跳过规则、任务列表复选框状态同步、块内隐藏节点与 `name` 锚点保留、字面标记文本跳过、行内/块级切分、混合容器 run 包装、DOM 重建与 HTML 注入防护、过期单元拒绝、无损还原（含节点身份与事件监听）及路由复用节点保护、批次限制、设置页交互全流程（含过期测试状态与迟到响应）。
-- **真实 Chromium 端到端测试（`npm run test:e2e`，18 项检查）**：加载未打包扩展 + 本地 OpenAI 兼容 mock 服务 + GitHub README 风格夹具页，覆盖快捷键注册、设置页连接/保存、仅正文/整页翻译、代码与链接保留、DOM 全量还原及事件监听恢复、取消在途请求、401 错误浮层、未配置引导与「打开设置」收起浮层、格式错误自动修复、`pushState` 路由切换保护、请求日志核验（模型、JSON mode、无多余 Authorization 头）。
+- **单元 / jsdom 集成测试（71 项）**：设置校验（含 HTTPS 限制）、语言判断、提示词规则、JSON/占位校验、标记嵌套归属、格式降级、重试与取消（含并发批次全部中止与迟到批次拦截）、范围选择、隐藏/跳过规则、任务列表复选框状态同步、块内隐藏节点与 `name` 锚点保留、字面标记文本跳过、行内/块级切分、混合容器 run 包装、DOM 重建与 HTML 注入防护、过期单元拒绝、无损还原（含节点身份与事件监听）及路由复用节点保护、批次限制、归档 URL 规范化/主键/条目校验与去重、归档按原文精确匹配与损坏条目安全跳过、归档还原 DOM 等价性、设置页交互全流程（含过期测试状态与迟到响应）以及归档列表渲染（标题/URL 纯文本防注入、仅 `http(s)` 可点击）与确认删除。
+- **真实 Chromium 端到端测试（`npm run test:e2e`，23 项检查）**：加载未打包扩展 + 本地 OpenAI 兼容 mock 服务 + GitHub README 风格夹具页，覆盖快捷键注册、设置页连接/保存、仅正文/整页翻译、代码与链接保留、DOM 全量还原及事件监听恢复、取消在途请求、401 错误浮层、未配置引导与「打开设置」收起浮层、格式错误自动修复、`pushState` 路由切换保护、浮层保存归档、重开自动还原（请求数不增加）、还原/重新翻译与覆盖归档、设置页列出并删除归档后不再还原、请求日志核验（模型、JSON mode、无多余 Authorization 头）。
 - 所有测试不访问真实模型 API，不需要真实 Key。
 
-## 10. 已知边界与后续方向
+## 11. 已知边界与后续方向
 
 - 自动翻译示意图/Canvas/跨域 iframe/封闭 Shadow DOM 内文字与 PDF 阅读器。
+- 本地归档是按原文匹配的译文条目，不是离线网页快照：重开仍需原页面可访问，页面变化的块保留原文且不自动补译，归档也不会跨设备同步。
 - 翻译后懒加载内容的自动增量翻译（MutationObserver 局部标记）。
 - 流式输出（SSE）与按段落边生成边替换。
 - 术语表/自定义提示词/按站点配置，以及每个站点自动翻译开关。

@@ -660,6 +660,42 @@ try {
   assert.equal(overwrittenNodes, autoRestored.translatedNodes);
   pass('re-translation overwrites the archive and reloading still applies unique entries');
 
+  // ---------------------------------------------------------------- archive management
+  await options.reload();
+  const archiveRow = options.locator('#archive-list li', { hasText: '/docs?archive=1' });
+  await archiveRow.waitFor({ state: 'visible' });
+  const archiveRowText = await archiveRow.textContent();
+  assert.match(archiveRowText, /acme\/widget-kit: A tiny toolkit for building reliable CLIs/);
+  assert.match(archiveRowText, /简体中文/);
+  assert.match(archiveRowText, /19 处/);
+  assert.equal(await options.locator('#archive-empty').isHidden(), true);
+
+  const statsBeforeDeleteOpen = await (await fetch(`${BASE}/__stats`)).json();
+  options.once('dialog', (dialog) => dialog.accept());
+  await archiveRow.locator('.archive-delete').click();
+  await archiveRow.waitFor({ state: 'detached' });
+  await options.locator('#archive-empty').waitFor({ state: 'visible' });
+
+  await page.goto(`${BASE}/docs?archive=1`, { waitUntil: 'load' });
+  await page.waitForSelector('main');
+  await page.waitForTimeout(500);
+  const afterArchiveDelete = await page.evaluate(() => {
+    const host = document.querySelector('#native-read-overlay-host');
+    const root = host?.shadowRoot;
+    return {
+      hostExists: Boolean(host),
+      overlayHidden: !host || !root || root.querySelector('.nr-root')?.hidden === true,
+      mainHtml: document.querySelector('main').innerHTML,
+      translatedNodes: document.querySelectorAll('main [data-native-read]').length,
+    };
+  });
+  assert.equal(afterArchiveDelete.translatedNodes, 0);
+  assert.equal(afterArchiveDelete.mainHtml, archivedOriginalMain);
+  assert.ok(afterArchiveDelete.overlayHidden, JSON.stringify(afterArchiveDelete));
+  const statsAfterDeleteOpen = await (await fetch(`${BASE}/__stats`)).json();
+  assert.equal(statsAfterDeleteOpen.requestCount, statsBeforeDeleteOpen.requestCount);
+  pass('options page lists and deletes local archives, and deleted pages stay untranslated');
+
   // ---------------------------------------------------------------- request log sanity
   const logLines = (await readFile(requestsLog, 'utf8'))
     .trim()

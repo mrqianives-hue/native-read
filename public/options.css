@@ -744,6 +744,111 @@ input:focus-visible {
   box-shadow: 0 0 0 3px rgba(217, 155, 62, 0.16);
 }
 
+/* ---------- local archives ---------- */
+
+.archive-section {
+  grid-column: 1 / -1;
+}
+
+.archive-empty {
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  border: 1px dashed #ded7c9;
+  border-radius: 13px;
+  background: #faf7f0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.archive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archive-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 14px 16px;
+  border: 1px solid #e4ddd0;
+  border-radius: 13px;
+  background: #fbf9f4;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.archive-item:hover {
+  border-color: #cfc7b7;
+  background: #fffdf8;
+}
+
+.archive-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.archive-title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.archive-url {
+  color: #56645b;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.archive-meta {
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.archive-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
+.archive-actions .btn {
+  height: 34px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.archive-open {
+  text-decoration: none;
+}
+
+.archive-open[aria-disabled="true"] {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.archive-delete {
+  color: var(--danger);
+}
+
+.archive-delete:hover:not(:disabled) {
+  border-color: #e0bfb5;
+  background: #fdf2ee;
+}
+
 /* ---------- preview & guide ---------- */
 
 .preview-card {
@@ -1021,6 +1126,15 @@ kbd {
   .label-note {
     max-width: 100%;
     text-align: left;
+  }
+
+  .archive-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .archive-actions {
+    flex-wrap: wrap;
   }
 }
 
