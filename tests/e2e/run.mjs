@@ -201,10 +201,45 @@ async function patchStoredSettings(patch) {
   }, patch);
 }
 
+const optionsUrl = `chrome-extension://${extensionId}/options.html`;
+
+async function waitForExistingOptionsPage(timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const existing = context.pages().find((page) => page.url().startsWith(optionsUrl));
+    if (existing) return existing;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return null;
+}
+
+async function getOptionsPage() {
+  // On a fresh profile chrome.runtime.onInstalled opens the options page. Reuse
+  // it when it appears instead of racing it with our own navigation.
+  let page = await waitForExistingOptionsPage(5000);
+  if (page) return page;
+
+  page = await context.newPage();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.goto(optionsUrl, { waitUntil: 'load' });
+      return page;
+    } catch (error) {
+      const opened = await waitForExistingOptionsPage(2000);
+      if (opened) {
+        if (opened !== page) await page.close().catch(() => {});
+        return opened;
+      }
+      if (attempt === 2) throw error;
+    }
+  }
+  return page;
+}
+
 try {
   // ---------------------------------------------------------------- options
-  const options = watch(await context.newPage(), 'options');
-  await options.goto(`chrome-extension://${extensionId}/options.html`);
+  const options = watch(await getOptionsPage(), 'options');
+  await options.waitForLoadState('load').catch(() => {});
   await options.waitForFunction(() => document.querySelectorAll('#provider-grid input').length === 5);
   await options.waitForFunction(() => document.getElementById('baseUrl').value.includes('deepseek'));
   console.log('options page loaded');
